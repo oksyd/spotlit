@@ -31,9 +31,9 @@ pub struct ScanReport {
     pub updated: usize,
 }
 
-#[derive(Debug, Clone)]
-pub struct SpotlightScanner {
-    sources: Vec<PathBuf>,
+pub struct SpotlightScanner<'a> {
+    sources: &'a [PathBuf],
+    accept: &'a dyn Fn(&WallpaperId) -> bool,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -42,9 +42,9 @@ pub enum ThumbnailPolicy {
     Defer,
 }
 
-impl SpotlightScanner {
-    pub fn new(sources: Vec<PathBuf>) -> Self {
-        Self { sources }
+impl<'a> SpotlightScanner<'a> {
+    pub fn new(sources: &'a [PathBuf], accept: &'a dyn Fn(&WallpaperId) -> bool) -> Self {
+        Self { sources, accept }
     }
 
     pub fn scan_into_cache(
@@ -76,7 +76,7 @@ impl SpotlightScanner {
         ensure_cache_dirs(cache_dir, thumbnail_dir)?;
 
         let mut wallpapers = Vec::new();
-        for source in &self.sources {
+        for source in self.sources {
             if !source.exists() {
                 tracing::debug!(path = %source.display(), "spotlight source does not exist");
                 continue;
@@ -87,6 +87,7 @@ impl SpotlightScanner {
                 cache_dir,
                 thumbnail_dir,
                 thumbnail_policy,
+                self.accept,
                 &mut wallpapers,
             )?;
         }
@@ -141,7 +142,13 @@ impl SpotlightScanner {
             return Ok(None);
         }
 
-        inspect_candidate(path, cache_dir, thumbnail_dir, thumbnail_policy)
+        inspect_candidate(
+            path,
+            cache_dir,
+            thumbnail_dir,
+            thumbnail_policy,
+            self.accept,
+        )
     }
 }
 
@@ -150,6 +157,7 @@ fn scan_dir(
     cache_dir: &Path,
     thumbnail_dir: &Path,
     thumbnail_policy: ThumbnailPolicy,
+    accept: &dyn Fn(&WallpaperId) -> bool,
     wallpapers: &mut Vec<ScannedWallpaper>,
 ) -> Result<()> {
     let entries = match fs::read_dir(dir) {
@@ -173,6 +181,7 @@ fn scan_dir(
                 cache_dir,
                 thumbnail_dir,
                 thumbnail_policy,
+                accept,
                 wallpapers,
             )?;
             continue;
@@ -182,7 +191,7 @@ fn scan_dir(
             continue;
         }
 
-        match inspect_candidate(&path, cache_dir, thumbnail_dir, thumbnail_policy) {
+        match inspect_candidate(&path, cache_dir, thumbnail_dir, thumbnail_policy, accept) {
             Ok(Some(wallpaper)) => wallpapers.push(wallpaper),
             Ok(None) => {}
             Err(error) => {
@@ -199,6 +208,7 @@ fn inspect_candidate(
     cache_dir: &Path,
     thumbnail_dir: &Path,
     thumbnail_policy: ThumbnailPolicy,
+    accept: &dyn Fn(&WallpaperId) -> bool,
 ) -> Result<Option<ScannedWallpaper>> {
     let reader = ImageReader::open(path)
         .map_err(|source| SpotlitError::io(path, source))?
@@ -219,6 +229,9 @@ fn inspect_candidate(
 
     let sha256 = hash_file(path)?;
     let id = WallpaperId::new(sha256.chars().take(ID_HASH_PREFIX_LEN).collect::<String>());
+    if !accept(&id) {
+        return Ok(None);
+    }
     let extension = format.extensions_str().first().copied().unwrap_or("jpg");
     let cached_path = cache_dir.join(format!("{}.{}", id.as_str(), extension));
 

@@ -1,6 +1,7 @@
 use std::{
     fs,
     io::Write,
+    mem::DropGuard,
     num::NonZeroU16,
     path::{Path, PathBuf},
 };
@@ -18,6 +19,8 @@ pub struct AppConfig {
     pub auto_sync_lock_screen: bool,
     #[serde(alias = "lock_screen_source")]
     pub wallpaper_source: WallpaperSource,
+    pub bing_quality: BingQuality,
+    pub caption_language: CaptionLanguage,
     pub sync_interval_minutes: u32,
     pub theme: ThemeMode,
     #[serde(alias = "start_with_windows")]
@@ -35,6 +38,8 @@ impl Default for AppConfig {
         Self {
             auto_sync_lock_screen: false,
             wallpaper_source: WallpaperSource::default(),
+            bing_quality: BingQuality::Auto,
+            caption_language: CaptionLanguage::Original,
             sync_interval_minutes: 30,
             theme: ThemeMode::System,
             start_at_login: false,
@@ -76,6 +81,56 @@ pub enum WallpaperSource {
     CurrentDesktop,
     RandomLibrary,
     RandomFavorites,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Eq, PartialEq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum BingQuality {
+    #[default]
+    Auto,
+    FullHd,
+    Uhd,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Eq, PartialEq, Hash)]
+pub enum CaptionLanguage {
+    #[default]
+    #[serde(rename = "original")]
+    Original,
+    #[serde(rename = "zh-CN")]
+    Chinese,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "de")]
+    German,
+}
+
+impl CaptionLanguage {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Chinese => "zh-CN",
+            Self::English => "en",
+            Self::German => "de",
+        }
+    }
+    pub const fn bing_market(self) -> Option<&'static str> {
+        match self {
+            Self::Original => None,
+            Self::Chinese => Some("zh-CN"),
+            Self::English => Some("en-GB"),
+            Self::German => Some("de-DE"),
+        }
+    }
+}
+impl BingQuality {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::FullHd => "full_hd",
+            Self::Uhd => "uhd",
+        }
+    }
 }
 
 impl Default for WallpaperSource {
@@ -203,6 +258,9 @@ pub(crate) fn write_json_file<T: Serialize>(path: &Path, value: &T) -> Result<()
             source,
         })?;
 
+    let cleanup = DropGuard::new(&tmp_path, |path| {
+        let _ = fs::remove_file(path);
+    });
     {
         let mut file =
             fs::File::create(&tmp_path).map_err(|source| SpotlitError::io(&tmp_path, source))?;
@@ -217,6 +275,7 @@ pub(crate) fn write_json_file<T: Serialize>(path: &Path, value: &T) -> Result<()
     }
 
     fs::rename(&tmp_path, path).map_err(|source| SpotlitError::io(path, source))?;
+    DropGuard::dismiss(cleanup);
     Ok(())
 }
 
@@ -318,6 +377,36 @@ mod tests {
                 .any(|entry| entry.file_name().to_string_lossy().contains(".invalid-"))
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn json_write_cleans_temporary_file_when_commit_fails()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = temp_root("config-write-failure");
+        let destination = root.join("occupied.json");
+        fs::create_dir_all(&destination)?;
+        let sentinel = destination.join("keep.txt");
+        fs::write(&sentinel, "original")?;
+
+        assert!(super::write_json_file(&destination, &AppConfig::default()).is_err());
+        assert!(!destination.with_extension("tmp").exists());
+        assert_eq!(fs::read_to_string(sentinel)?, "original");
+        Ok(())
+    }
+
+    #[test]
+    fn json_write_keeps_committed_file_and_removes_temporary_file()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = temp_root("config-write-success");
+        let destination = root.join("config.json");
+        let config = AppConfig::default();
+        super::write_json_file(&destination, &config)?;
+        assert_eq!(
+            serde_json::from_slice::<AppConfig>(&fs::read(&destination)?)?,
+            config
+        );
+        assert!(!destination.with_extension("tmp").exists());
         Ok(())
     }
 

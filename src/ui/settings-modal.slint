@@ -16,8 +16,22 @@ import {
 } from "foundation.slint";
 import { SpotlitTheme } from "theme.slint";
 
+component LanguageChoice inherits ComboBox {
+  in property <string> default-code;
+  in property <string> default-label;
+  in property <string> language-code;
+  callback language-chosen(string);
+
+  model: [root.default-label, "English", "简体中文", "Deutsch"];
+  current-index: root.language-code == "en" ? 1 : root.language-code == "zh-CN" ? 2 : root.language-code == "de" ? 3 : 0;
+  selected => {
+    root.language-chosen(self.current-index == 1 ? "en" : self.current-index == 2 ? "zh-CN" : self.current-index == 3 ? "de" : root.default-code);
+  }
+}
+
 component SettingsPageContent inherits VerticalLayout {
   in property <string> active-page: "wallpaper";
+  in property <string> page-title;
   in property <length> page-width: 460px;
   in-out property <bool> pending-clean-cache: false;
   in-out property <bool> show-diagnostics: false;
@@ -27,7 +41,6 @@ component SettingsPageContent inherits VerticalLayout {
   in property <bool> diagnostics-enabled: false;
   in property <bool> dark-theme: false;
   in property <bool> auto-sync-enabled: false;
-  in property <string> apply-target-text: "Lock Screen";
   in property <bool> lock-screen-apply-available: true;
   in property <bool> gnome-integration-visible: false;
   in property <string> gnome-integration-state-text: "Not Installed";
@@ -44,9 +57,12 @@ component SettingsPageContent inherits VerticalLayout {
   private property <string> proxy-draft-mode: root.update-proxy-mode;
   private property <string> proxy-draft-url: root.update-proxy-url;
   private property <bool> proxy-dirty: root.proxy-draft-mode != root.update-proxy-mode || root.proxy-draft-url != root.update-proxy-url;
+  private property <bool> can-save-proxy: root.controls-enabled && root.proxy-dirty && (root.proxy-draft-mode != "custom" || root.proxy-draft-url != "");
   changed update-proxy-mode => { root.proxy-draft-mode = root.update-proxy-mode; }
   changed update-proxy-url => { root.proxy-draft-url = root.update-proxy-url; }
   in property <string> language-code: "system";
+  in property <string> caption-language: "original";
+  in property <string> bing-quality: "auto";
   in property <string> wallpaper-source-text: "Current Desktop";
   in property <string> sync-interval-text: "30 minutes";
   in property <string> history-limit-text: "250 wallpapers";
@@ -63,17 +79,14 @@ component SettingsPageContent inherits VerticalLayout {
   in property <bool> folder-actions-enabled: true;
   in property <length> sync-segment-width: 82px;
   in property <length> sync-group-width: 254px;
-  in property <length> target-value-width: 184px;
-  in property <length> source-group-width: 298px;
+  in property <length> source-group-width: 238px;
   in property <length> history-option-width: 64px;
   in property <length> history-unlimited-width: 96px;
   in property <length> history-group-width: 298px;
   in property <length> theme-system-width: 86px;
   in property <length> theme-option-width: 72px;
   in property <length> theme-group-width: 238px;
-  in property <length> language-option-width: 78px;
-  in property <length> language-group-width: 318px;
-  in property <length> cache-action-width: 128px;
+  in property <length> cache-action-width: 184px;
   callback clear-cache-confirmation-requested();
   callback clean-cache-requested();
   callback auto-sync-changed(bool);
@@ -82,6 +95,8 @@ component SettingsPageContent inherits VerticalLayout {
   callback lock-screen-blur-selected(string);
   callback lock-screen-display-selected(string);
   callback lock-screen-wallpaper-info-changed(bool);
+  callback caption-language-selected(string);
+  callback bing-quality-selected(string);
   callback wallpaper-source-selected(string);
   callback start-at-login-changed(bool);
   callback keep-running-in-background-changed(bool);
@@ -108,44 +123,29 @@ component SettingsPageContent inherits VerticalLayout {
   }
 
   width: root.page-width;
-  spacing: 14px;
+  spacing: 12px;
+
+  Heading {
+    text: root.page-title;
+    size: 16;
+    height: 22px;
+    dark-theme: root.dark-theme;
+  }
 
   if root.active-page == "wallpaper": SettingsSection {
     width: root.page-width;
-    title: @tr("WALLPAPER");
+    title: @tr("AUTOMATIC WALLPAPER");
     dark-theme: root.dark-theme;
 
-    ToggleRow {
-      checked: root.auto-sync-enabled;
-      text: @tr("Auto Apply");
-      enabled: root.controls-enabled && root.lock-screen-apply-available;
-      dark-theme: root.dark-theme;
-      toggled(enabled) => {
-        root.clear-cache-confirmation-requested();
-        root.auto-sync-changed(enabled);
-      }
-    }
-
     SettingRow {
-      label: @tr("Target");
-      row-height: 30px;
-      dark-theme: root.dark-theme;
-
-      BodyText {
-        text: root.apply-target-text;
-        dark-theme: root.dark-theme;
-        width: root.target-value-width;
-        horizontal-alignment: right;
-      }
-    }
-
-    SettingRow {
-      label: @tr("Mode");
+      label: @tr("Wallpaper source");
+      label-width: 144px;
       row-height: 34px;
       dark-theme: root.dark-theme;
 
       mode := ComboBox {
         width: root.source-group-width;
+        accessible-label: @tr("Wallpaper source");
         enabled: root.controls-enabled;
         model: root.daily-bing-available
           ? [@tr("Daily Bing"), @tr("Follow Desktop"), @tr("Library Rotation"), @tr("Favorites Rotation")]
@@ -214,6 +214,18 @@ component SettingsPageContent inherits VerticalLayout {
         }
       }
     }
+
+    ToggleRow {
+      checked: root.auto-sync-enabled;
+      text: @tr("Automatically change lock screen wallpaper");
+      description: @tr("Enabling this changes the wallpaper immediately.");
+      enabled: root.controls-enabled && (root.lock-screen-apply-available || root.auto-sync-enabled);
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.clear-cache-confirmation-requested();
+        root.auto-sync-changed(enabled);
+      }
+    }
   }
 
   if root.active-page == "wallpaper" && root.gnome-integration-visible: SettingsSection {
@@ -262,7 +274,8 @@ component SettingsPageContent inherits VerticalLayout {
     }
 
     SettingRow {
-      label: @tr("Blur");
+      label: @tr("Wallpaper blur");
+      label-width: 150px;
       row-height: 34px;
       dark-theme: root.dark-theme;
 
@@ -306,13 +319,37 @@ component SettingsPageContent inherits VerticalLayout {
       }
     }
 
+    ToggleRow {
+      checked: root.lock-screen-wallpaper-info-enabled;
+      text: @tr("Show Wallpaper Information");
+      enabled: root.controls-enabled && root.gnome-integration-state-text == "Ready" && !root.gnome-integration-update-available;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => { root.lock-screen-wallpaper-info-changed(enabled); }
+    }
+    if root.lock-screen-wallpaper-info-enabled: SettingRow {
+      label: @tr("Description language");
+      label-width: 148px;
+      row-height: 34px;
+      dark-theme: root.dark-theme;
+      LanguageChoice {
+        width: root.source-group-width;
+        accessible-label: @tr("Description language");
+        enabled: root.controls-enabled;
+        default-code: "original";
+        default-label: @tr("Original");
+        language-code: root.caption-language;
+        language-chosen(code) => { root.caption-language-selected(code); }
+      }
+    }
+
     SettingRow {
-      label: @tr("Display");
+      label: @tr("Keep screen on while locked");
+      label-width: 174px;
       row-height: 34px;
       dark-theme: root.dark-theme;
 
       SegmentGroup {
-        label: @tr("Lock Screen Display");
+        label: @tr("Keep screen on while locked");
         dark-theme: root.dark-theme;
         width: root.sync-group-width;
 
@@ -350,18 +387,36 @@ component SettingsPageContent inherits VerticalLayout {
         }
       }
     }
-    ToggleRow {
-      checked: root.lock-screen-wallpaper-info-enabled;
-      text: @tr("Show Wallpaper Information");
-      enabled: root.controls-enabled && root.gnome-integration-state-text == "Ready" && !root.gnome-integration-update-available;
+  }
+
+  if root.active-page == "wallpaper" && root.daily-bing-available: SettingsSection {
+    width: root.page-width;
+    title: @tr("DOWNLOADS");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Bing download quality");
+      label-width: 160px;
+      row-height: 34px;
       dark-theme: root.dark-theme;
-      toggled(enabled) => { root.lock-screen-wallpaper-info-changed(enabled); }
+
+      ComboBox {
+        width: root.source-group-width;
+        accessible-label: @tr("Bing download quality");
+        enabled: root.controls-enabled;
+        model: [@tr("Match display"), "1080p", "4K UHD"];
+        current-index: root.bing-quality == "uhd" ? 2 : root.bing-quality == "full_hd" ? 1 : 0;
+        selected => {
+          root.clear-cache-confirmation-requested();
+          root.bing-quality-selected(self.current-index == 2 ? "uhd" : self.current-index == 1 ? "full_hd" : "auto");
+        }
+      }
     }
   }
 
   if root.active-page == "app": SettingsSection {
     width: root.page-width;
-    title: @tr("APP");
+    title: @tr("Startup and background");
     dark-theme: root.dark-theme;
 
     ToggleRow {
@@ -386,16 +441,12 @@ component SettingsPageContent inherits VerticalLayout {
       }
     }
 
-    ToggleRow {
-      checked: root.automatic-update-checks-enabled;
-      text: @tr("Automatic Update Checks");
-      enabled: root.controls-enabled;
-      dark-theme: root.dark-theme;
-      toggled(enabled) => {
-        root.clear-cache-confirmation-requested();
-        root.automatic-update-checks-changed(enabled);
-      }
-    }
+  }
+
+  if root.active-page == "app": SettingsSection {
+    width: root.page-width;
+    title: @tr("Appearance");
+    dark-theme: root.dark-theme;
 
     SettingRow {
       label: @tr("Theme");
@@ -452,63 +503,42 @@ component SettingsPageContent inherits VerticalLayout {
     }
 
     SettingRow {
-      label: @tr("Language");
+      label: @tr("Interface Language");
+      label-width: 148px;
       row-height: 34px;
       dark-theme: root.dark-theme;
 
-      SegmentGroup {
-        label: @tr("Interface Language");
-        dark-theme: root.dark-theme;
-        width: root.language-group-width;
+      LanguageChoice {
+        width: root.source-group-width;
+        accessible-label: @tr("Interface Language");
+        enabled: root.controls-enabled;
+        default-code: "system";
+        default-label: @tr("System");
+        language-code: root.language-code;
+        language-chosen(code) => { root.language-selected(code); }
+      }
+    }
+  }
 
-        Segment {
-          text: @tr("System");
-          context: @tr("Interface Language");
-          selected: root.language-code == "system";
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          grouped: true;
-          width: root.language-option-width;
-          clicked => { root.language-selected("system"); }
-        }
+  if root.active-page == "updates": SettingsSection {
+    width: root.page-width;
+    title: @tr("Release");
+    dark-theme: root.dark-theme;
 
-        Segment {
-          text: @tr("English");
-          context: @tr("Interface Language");
-          selected: root.language-code == "en";
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          grouped: true;
-          width: root.language-option-width;
-          clicked => { root.language-selected("en"); }
-        }
-
-        Segment {
-          text: @tr("Chinese");
-          context: @tr("Interface Language");
-          selected: root.language-code == "zh-CN";
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          grouped: true;
-          width: root.language-option-width;
-          clicked => { root.language-selected("zh-CN"); }
-        }
-
-        Segment {
-          text: @tr("German");
-          context: @tr("Interface Language");
-          selected: root.language-code == "de";
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          grouped: true;
-          width: root.language-option-width;
-          clicked => { root.language-selected("de"); }
-        }
+    ToggleRow {
+      checked: root.automatic-update-checks-enabled;
+      text: @tr("Automatic Update Checks");
+      enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.clear-cache-confirmation-requested();
+        root.automatic-update-checks-changed(enabled);
       }
     }
 
     SettingRow {
-      label: @tr("Updates");
+      label: @tr("Version status");
+      label-width: 112px;
       row-height: 34px;
       dark-theme: root.dark-theme;
 
@@ -538,7 +568,9 @@ component SettingsPageContent inherits VerticalLayout {
               : root.update-action-kind == "restart"
                 ? @tr("Restart Spotlit")
                 : @tr("Check for Spotlit Updates");
-        enabled: root.controls-enabled && !root.proxy-dirty && root.update-action-kind != "none" && !root.external-action-pending;
+        enabled: root.controls-enabled && !root.external-action-pending
+          && root.update-action-kind != "none"
+          && !(root.proxy-dirty && (root.update-action-kind == "check" || root.update-action-kind == "download"));
         busy: root.update-status-kind == "checking"
           || root.update-status-kind == "downloading"
           || root.update-status-kind == "installing"
@@ -555,13 +587,21 @@ component SettingsPageContent inherits VerticalLayout {
       }
     }
 
+  }
+
+  if root.active-page == "updates": SettingsSection {
+    width: root.page-width;
+    title: @tr("Connection");
+    dark-theme: root.dark-theme;
+
     SettingRow {
       label: @tr("Update Proxy");
       row-height: 34px;
       dark-theme: root.dark-theme;
 
       ComboBox {
-        width: 194px;
+        width: root.proxy-draft-mode == "custom" ? 298px : 194px;
+        accessible-label: @tr("Update Proxy");
         enabled: root.controls-enabled;
         model: [@tr("Environment"), @tr("Direct"), @tr("HTTP Proxy")];
         current-index: root.proxy-draft-mode == "custom" ? 2 : root.proxy-draft-mode == "direct" ? 1 : 0;
@@ -570,11 +610,11 @@ component SettingsPageContent inherits VerticalLayout {
         }
       }
 
-      Button {
+      if root.proxy-draft-mode != "custom": Button {
         text: @tr("Save");
         assistive-label: @tr("Save Update Proxy");
         width: 96px;
-        enabled: root.controls-enabled && root.proxy-dirty && (root.proxy-draft-mode != "custom" || root.proxy-draft-url != "");
+        enabled: root.can-save-proxy;
         dark-theme: root.dark-theme;
         clicked => { root.update-proxy-saved(root.proxy-draft-mode, root.proxy-draft-url); }
       }
@@ -590,16 +630,30 @@ component SettingsPageContent inherits VerticalLayout {
         placeholder-text: "http://127.0.0.1:7890";
         accessible-label: @tr("HTTP Proxy Address");
         enabled: root.controls-enabled;
-        width: 298px;
+        width: 194px;
         accepted => {
-          if root.controls-enabled && root.proxy-dirty && root.proxy-draft-url != "" {
+          if root.can-save-proxy {
             root.update-proxy-saved(root.proxy-draft-mode, root.proxy-draft-url);
           }
         }
       }
+      Button {
+        text: @tr("Save");
+        assistive-label: @tr("Save Update Proxy");
+        width: 96px;
+        enabled: root.can-save-proxy;
+        dark-theme: root.dark-theme;
+        clicked => { root.update-proxy-saved(root.proxy-draft-mode, root.proxy-draft-url); }
+      }
     }
+  }
 
-    if root.diagnostics-enabled: SettingRow {
+  if root.active-page == "app" && root.diagnostics-enabled: SettingsSection {
+    width: root.page-width;
+    title: @tr("Diagnostics");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
       label: @tr("Diagnostics");
       row-height: 34px;
       dark-theme: root.dark-theme;
@@ -619,7 +673,7 @@ component SettingsPageContent inherits VerticalLayout {
       }
     }
 
-    if root.diagnostics-enabled && root.show-diagnostics: VerticalLayout {
+    if root.show-diagnostics: VerticalLayout {
       width: root.page-width;
       spacing: 2px;
 
@@ -657,7 +711,7 @@ component SettingsPageContent inherits VerticalLayout {
 
   if root.active-page == "storage": SettingsSection {
     width: root.page-width;
-    title: @tr("STORAGE");
+    title: @tr("Wallpaper history");
     dark-theme: root.dark-theme;
 
     SettingRow {
@@ -729,61 +783,13 @@ component SettingsPageContent inherits VerticalLayout {
     }
 
     SettingRow {
-      label: @tr("Folders");
-      row-height: 36px;
-      dark-theme: root.dark-theme;
-
-      FolderActionButton {
-        icon: @image-url("../../resources/icons/data-folder.svg");
-        label: @tr("Open Data Folder");
-        tooltip: @tr("Data Folder");
-        tooltip-width: 78px;
-        enabled: root.folder-actions-enabled;
-        busy: root.external-action-pending && root.external-action-key == "data-folder";
-        dark-theme: root.dark-theme;
-        clicked => {
-          root.clear-cache-confirmation-requested();
-          root.open-data-folder-requested();
-        }
-      }
-
-      FolderActionButton {
-        icon: @image-url("../../resources/icons/favorites-folder.svg");
-        label: @tr("Open Favorites Folder");
-        tooltip: @tr("Favorites Folder");
-        tooltip-width: 112px;
-        enabled: root.folder-actions-enabled;
-        busy: root.external-action-pending && root.external-action-key == "favorites-folder";
-        dark-theme: root.dark-theme;
-        clicked => {
-          root.clear-cache-confirmation-requested();
-          root.open-favorites-folder-requested();
-        }
-      }
-
-      FolderActionButton {
-        icon: @image-url("../../resources/icons/logs-folder.svg");
-        label: @tr("Open Logs Folder");
-        tooltip: @tr("Logs Folder");
-        tooltip-width: 78px;
-        enabled: root.folder-actions-enabled;
-        busy: root.external-action-pending && root.external-action-key == "logs-folder";
-        dark-theme: root.dark-theme;
-        clicked => {
-          root.clear-cache-confirmation-requested();
-          root.open-logs-folder-requested();
-        }
-      }
-    }
-
-    SettingRow {
-      label: @tr("Cache");
+      label: @tr("Cleanup");
       dark-theme: root.dark-theme;
 
       Button {
-        text: root.clean-cache-pending ? @tr("Clearing") : root.pending-clean-cache ? @tr("Confirm Clear") : @tr("Clear Cache");
-        assistive-label: root.clean-cache-pending ? @tr("Clearing Cache") : root.pending-clean-cache ? @tr("Confirm Clear Cache") : @tr("Clear Cache");
-        assistive-description: root.pending-clean-cache ? @tr("Activate again to clear cached wallpapers. Press Escape to cancel.") : "";
+        text: root.clean-cache-pending ? @tr("Clearing") : root.pending-clean-cache ? @tr("Confirm Clear") : @tr("Clear wallpaper history");
+        assistive-label: root.clean-cache-pending ? @tr("Clearing") : root.pending-clean-cache ? @tr("Confirm Clear") : @tr("Clear wallpaper history");
+        assistive-description: root.pending-clean-cache ? @tr("The current wallpaper and favorites are kept.") : "";
         enabled: root.controls-enabled;
         busy: root.clean-cache-pending;
         cancel-enabled: root.pending-clean-cache;
@@ -803,6 +809,62 @@ component SettingsPageContent inherits VerticalLayout {
         }
       }
     }
+    BodyText {
+      text: @tr("The current wallpaper and favorites are kept.");
+      dark-theme: root.dark-theme;
+      height: 18px;
+    }
+  }
+
+  if root.active-page == "storage": SettingsSection {
+    width: root.page-width;
+    title: @tr("Folders");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Open folder");
+      row-height: 36px;
+      dark-theme: root.dark-theme;
+
+      FolderActionButton {
+        icon: @image-url("../../resources/icons/data-folder.svg");
+        text: @tr("Data");
+        assistive-label: @tr("Open Data Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "data-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-data-folder-requested();
+        }
+      }
+
+      FolderActionButton {
+        icon: @image-url("../../resources/icons/favorites-folder.svg");
+        text: @tr("Favorites");
+        assistive-label: @tr("Open Favorites Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "favorites-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-favorites-folder-requested();
+        }
+      }
+
+      FolderActionButton {
+        icon: @image-url("../../resources/icons/logs-folder.svg");
+        text: @tr("Logs");
+        assistive-label: @tr("Open Logs Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "logs-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-logs-folder-requested();
+        }
+      }
+    }
 
   }
 }
@@ -819,7 +881,6 @@ export component SettingsModal inherits FocusScope {
   in property <bool> diagnostics-enabled: false;
   in property <bool> dark-theme: false;
   in property <bool> auto-sync-enabled: false;
-  in property <string> apply-target-text: "Lock Screen";
   in property <bool> lock-screen-apply-available: true;
   in property <bool> gnome-integration-visible: false;
   in property <string> gnome-integration-state-text: "Not Installed";
@@ -834,6 +895,8 @@ export component SettingsModal inherits FocusScope {
   in property <string> update-proxy-mode: "environment";
   in property <string> update-proxy-url: "";
   in property <string> language-code: "system";
+  in property <string> caption-language: "original";
+  in property <string> bing-quality: "auto";
   in property <string> wallpaper-source-text: "Current Desktop";
   in property <string> sync-interval-text: "30 minutes";
   in property <string> history-limit-text: "250 wallpapers";
@@ -849,13 +912,13 @@ export component SettingsModal inherits FocusScope {
   in property <string> feedback-text: "";
   private property <length> modal-margin: 18px;
   private property <length> modal-min-width: 500px;
-  private property <length> modal-desired-width: 720px;
+  private property <length> modal-desired-width: 752px;
   private property <length> modal-available-width: root.width - root.modal-margin * 2;
   private property <length> modal-width: root.modal-available-width < root.modal-min-width
     ? root.modal-min-width
     : root.modal-available-width < root.modal-desired-width ? root.modal-available-width : root.modal-desired-width;
   private property <length> modal-min-height: 420px;
-  private property <length> modal-desired-height: root.diagnostics-enabled && root.show-diagnostics ? 620px : 540px;
+  private property <length> modal-desired-height: root.diagnostics-enabled && root.show-diagnostics ? 620px : 568px;
   private property <length> modal-available-height: root.height - root.modal-margin * 2;
   private property <length> modal-height: root.modal-available-height < root.modal-min-height
     ? root.modal-min-height
@@ -881,34 +944,31 @@ export component SettingsModal inherits FocusScope {
   private property <length> scrollbar-reserve: 8px;
   private property <length> content-raw-width: root.modal-width - root.modal-padding * 2 - root.scrollbar-reserve;
   private property <length> content-width: root.content-raw-width < root.content-min-width ? root.content-min-width : root.content-raw-width;
-  private property <length> sidebar-width: 124px;
+  private property <length> sidebar-width: 148px;
   private property <length> sidebar-gap: 16px;
   private property <length> sidebar-divider-width: 1px;
   private property <length> page-right-gutter: 12px;
-  private property <length> compact-nav-height: 34px;
-  private property <length> compact-nav-spacing: 12px;
-  private property <bool> compact-layout: root.modal-width < 660px;
-  private property <length> page-viewport-width: root.compact-layout
-    ? root.content-width
-    : root.content-width - root.sidebar-width - root.sidebar-gap * 2 - root.sidebar-divider-width;
+  private property <length> page-viewport-width: root.content-width - root.sidebar-width - root.sidebar-gap * 2 - root.sidebar-divider-width;
   private property <length> page-content-width: root.page-viewport-width - root.page-right-gutter;
-  private property <length> page-scroll-height: root.compact-layout
-    ? root.content-height - root.compact-nav-height - root.compact-nav-spacing
-    : root.content-height;
-  private property <length> nav-segment-width: (root.content-width - 8px) / 3;
+  private property <[string]> pages: ["wallpaper", "storage", "app", "updates"];
+
+  pure function page-title(page: string) -> string {
+    if page == "storage" { return @tr("Library & Storage"); }
+    if page == "app" { return @tr("App"); }
+    if page == "updates" { return @tr("Software Updates"); }
+    return @tr("Wallpaper");
+  }
+
   private property <length> sync-segment-width: 82px;
   private property <length> sync-group-width: 254px;
-  private property <length> target-value-width: 184px;
-  private property <length> source-group-width: 298px;
+  private property <length> source-group-width: 238px;
   private property <length> history-option-width: 64px;
   private property <length> history-unlimited-width: 96px;
   private property <length> history-group-width: 298px;
   private property <length> theme-system-width: 86px;
   private property <length> theme-option-width: 72px;
   private property <length> theme-group-width: 238px;
-  private property <length> language-option-width: 78px;
-  private property <length> language-group-width: 318px;
-  private property <length> cache-action-width: 128px;
+  private property <length> cache-action-width: 184px;
   private property <bool> modal-busy: root.settings-save-pending || root.clean-cache-pending;
   private property <bool> controls-enabled: !root.settings-save-pending && !root.clean-cache-pending;
   private property <bool> folder-actions-enabled: root.controls-enabled && !root.external-action-pending;
@@ -920,6 +980,8 @@ export component SettingsModal inherits FocusScope {
   callback lock-screen-blur-selected(string);
   callback lock-screen-display-selected(string);
   callback lock-screen-wallpaper-info-changed(bool);
+  callback caption-language-selected(string);
+  callback bing-quality-selected(string);
   callback wallpaper-source-selected(string);
   callback start-at-login-changed(bool);
   callback keep-running-in-background-changed(bool);
@@ -995,7 +1057,7 @@ export component SettingsModal inherits FocusScope {
       clip: true;
       accessible-role: AccessibleRole.groupbox;
       accessible-label: @tr("Settings");
-      accessible-description: root.modal-busy ? @tr("Settings operation in progress.") : root.external-action-pending ? @tr("External action in progress. Settings can be closed.") : root.pending-clean-cache ? @tr("Press Escape to cancel cache confirmation.") : @tr("Press Escape to close settings.");
+      accessible-description: root.modal-busy ? @tr("Settings operation in progress.") : root.external-action-pending ? @tr("External action in progress. Settings can be closed.") : root.pending-clean-cache ? @tr("Press Escape to cancel history cleanup.") : @tr("Press Escape to close settings.");
 
       touch-modal := TouchArea {
         width: parent.width;
@@ -1047,74 +1109,53 @@ export component SettingsModal inherits FocusScope {
           dark-theme: root.dark-theme;
         }
 
-        VerticalLayout {
+        HorizontalLayout {
           height: root.content-height;
-          spacing: root.compact-layout ? root.compact-nav-spacing : 0px;
+          spacing: root.sidebar-gap;
 
-          if root.compact-layout: SegmentGroup {
-            label: @tr("Settings Category");
-            dark-theme: root.dark-theme;
-            width: root.content-width;
+          VerticalLayout {
+            width: root.sidebar-width;
+            spacing: 3px;
+            accessible-role: groupbox;
+            accessible-label: @tr("Settings Category");
 
-            Segment {
-              text: @tr("Wallpaper");
-              context: @tr("Settings Category");
-              selected: root.active-settings-page == "wallpaper";
+            for page in root.pages: SettingsNavButton {
+              width: root.sidebar-width;
+              text: root.page-title(page);
+              selected: root.active-settings-page == page;
               enabled: !root.modal-busy;
               dark-theme: root.dark-theme;
-              grouped: true;
-              width: root.nav-segment-width;
               clicked => {
                 root.clear-cache-confirmation();
-                root.active-settings-page = "wallpaper";
-              }
-            }
-
-            Segment {
-              text: @tr("App");
-              context: @tr("Settings Category");
-              selected: root.active-settings-page == "app";
-              enabled: !root.modal-busy;
-              dark-theme: root.dark-theme;
-              grouped: true;
-              width: root.nav-segment-width;
-              clicked => {
-                root.clear-cache-confirmation();
-                root.active-settings-page = "app";
-              }
-            }
-
-            Segment {
-              text: @tr("Storage");
-              context: @tr("Settings Category");
-              selected: root.active-settings-page == "storage";
-              enabled: !root.modal-busy;
-              dark-theme: root.dark-theme;
-              grouped: true;
-              width: root.nav-segment-width;
-              clicked => {
-                root.clear-cache-confirmation();
-                root.active-settings-page = "storage";
+                root.active-settings-page = page;
               }
             }
           }
 
-          if root.compact-layout: ScrollView {
-            height: root.page-scroll-height;
+          Rectangle {
+            width: root.sidebar-divider-width;
+            height: root.content-height;
+            background: SpotlitTheme.border_subtle(root.dark-theme);
+          }
+
+          ScrollView {
+            in property <string> page: root.active-settings-page;
+            changed page => { self.content-y = 0px; }
+            height: root.content-height;
             content-width: root.page-viewport-width;
 
             SettingsPageContent {
               page-width: root.page-content-width;
               active-page: root.active-settings-page;
-              pending-clean-cache: root.pending-clean-cache;
+              page-title: root.page-title(root.active-settings-page);
+              pending-clean-cache <=> root.pending-clean-cache;
               clean-cache-pending: root.clean-cache-pending;
               external-action-pending: root.external-action-pending;
               external-action-key: root.external-action-key;
-              show-diagnostics: root.show-diagnostics;
+              show-diagnostics <=> root.show-diagnostics;
               diagnostics-enabled: root.diagnostics-enabled;
               dark-theme: root.dark-theme;
               auto-sync-enabled: root.auto-sync-enabled;
-              apply-target-text: root.apply-target-text;
               lock-screen-apply-available: root.lock-screen-apply-available;
               gnome-integration-visible: root.gnome-integration-visible;
               gnome-integration-state-text: root.gnome-integration-state-text;
@@ -1129,6 +1170,8 @@ export component SettingsModal inherits FocusScope {
               update-proxy-mode: root.update-proxy-mode;
               update-proxy-url: root.update-proxy-url;
               language-code: root.language-code;
+              caption-language: root.caption-language;
+              bing-quality: root.bing-quality;
               wallpaper-source-text: root.wallpaper-source-text;
               sync-interval-text: root.sync-interval-text;
               history-limit-text: root.history-limit-text;
@@ -1145,7 +1188,6 @@ export component SettingsModal inherits FocusScope {
               folder-actions-enabled: root.folder-actions-enabled;
               sync-segment-width: root.sync-segment-width;
               sync-group-width: root.sync-group-width;
-              target-value-width: root.target-value-width;
               source-group-width: root.source-group-width;
               history-option-width: root.history-option-width;
               history-unlimited-width: root.history-unlimited-width;
@@ -1153,8 +1195,6 @@ export component SettingsModal inherits FocusScope {
               theme-system-width: root.theme-system-width;
               theme-option-width: root.theme-option-width;
               theme-group-width: root.theme-group-width;
-              language-option-width: root.language-option-width;
-              language-group-width: root.language-group-width;
               cache-action-width: root.cache-action-width;
               clear-cache-confirmation-requested => {
                 root.clear-cache-confirmation();
@@ -1180,6 +1220,8 @@ export component SettingsModal inherits FocusScope {
               lock-screen-wallpaper-info-changed(enabled) => {
                 root.lock-screen-wallpaper-info-changed(enabled);
               }
+              caption-language-selected(language) => { root.caption-language-selected(language); }
+              bing-quality-selected(quality) => { root.bing-quality-selected(quality); }
               wallpaper-source-selected(source) => {
                 root.wallpaper-source-selected(source);
               }
@@ -1224,186 +1266,7 @@ export component SettingsModal inherits FocusScope {
               }
             }
           }
-
-          if !root.compact-layout: HorizontalLayout {
-            height: root.content-height;
-            spacing: root.sidebar-gap;
-
-            VerticalLayout {
-              width: root.sidebar-width;
-              spacing: 6px;
-
-              SettingsNavButton {
-                width: root.sidebar-width;
-                text: @tr("Wallpaper");
-                selected: root.active-settings-page == "wallpaper";
-                enabled: !root.modal-busy;
-                dark-theme: root.dark-theme;
-                clicked => {
-                  root.clear-cache-confirmation();
-                  root.active-settings-page = "wallpaper";
-                }
-              }
-
-              SettingsNavButton {
-                width: root.sidebar-width;
-                text: @tr("App");
-                selected: root.active-settings-page == "app";
-                enabled: !root.modal-busy;
-                dark-theme: root.dark-theme;
-                clicked => {
-                  root.clear-cache-confirmation();
-                  root.active-settings-page = "app";
-                }
-              }
-
-              SettingsNavButton {
-                width: root.sidebar-width;
-                text: @tr("Storage");
-                selected: root.active-settings-page == "storage";
-                enabled: !root.modal-busy;
-                dark-theme: root.dark-theme;
-                clicked => {
-                  root.clear-cache-confirmation();
-                  root.active-settings-page = "storage";
-                }
-              }
-            }
-
-            Rectangle {
-              width: root.sidebar-divider-width;
-              height: root.content-height;
-              background: SpotlitTheme.border_subtle(root.dark-theme);
-            }
-
-            ScrollView {
-              height: root.content-height;
-              content-width: root.page-viewport-width;
-
-              SettingsPageContent {
-                page-width: root.page-content-width;
-                active-page: root.active-settings-page;
-                pending-clean-cache: root.pending-clean-cache;
-                clean-cache-pending: root.clean-cache-pending;
-                external-action-pending: root.external-action-pending;
-                external-action-key: root.external-action-key;
-                show-diagnostics: root.show-diagnostics;
-                diagnostics-enabled: root.diagnostics-enabled;
-                dark-theme: root.dark-theme;
-                auto-sync-enabled: root.auto-sync-enabled;
-                apply-target-text: root.apply-target-text;
-                lock-screen-apply-available: root.lock-screen-apply-available;
-                gnome-integration-visible: root.gnome-integration-visible;
-                gnome-integration-state-text: root.gnome-integration-state-text;
-                gnome-integration-update-available: root.gnome-integration-update-available;
-                daily-bing-available: root.daily-bing-available;
-                lock-screen-blur-text: root.lock-screen-blur-text;
-                lock-screen-display-text: root.lock-screen-display-text;
-                lock-screen-wallpaper-info-enabled: root.lock-screen-wallpaper-info-enabled;
-                start-at-login-enabled: root.start-at-login-enabled;
-                keep-running-in-background-enabled: root.keep-running-in-background-enabled;
-                automatic-update-checks-enabled: root.automatic-update-checks-enabled;
-                update-proxy-mode: root.update-proxy-mode;
-                update-proxy-url: root.update-proxy-url;
-                language-code: root.language-code;
-                wallpaper-source-text: root.wallpaper-source-text;
-                sync-interval-text: root.sync-interval-text;
-                history-limit-text: root.history-limit-text;
-                theme-text: root.theme-text;
-                update-status-text: root.update-status-text;
-                update-status-kind: root.update-status-kind;
-                update-action-kind: root.update-action-kind;
-                diagnostics-startup: root.diagnostics-startup;
-                diagnostics-first-scan: root.diagnostics-first-scan;
-                diagnostics-first-snapshot: root.diagnostics-first-snapshot;
-                diagnostics-current-preview: root.diagnostics-current-preview;
-                diagnostics-thumbnails: root.diagnostics-thumbnails;
-                controls-enabled: root.controls-enabled;
-                folder-actions-enabled: root.folder-actions-enabled;
-                sync-segment-width: root.sync-segment-width;
-                sync-group-width: root.sync-group-width;
-                target-value-width: root.target-value-width;
-                source-group-width: root.source-group-width;
-                history-option-width: root.history-option-width;
-                history-unlimited-width: root.history-unlimited-width;
-                history-group-width: root.history-group-width;
-                theme-system-width: root.theme-system-width;
-                theme-option-width: root.theme-option-width;
-                theme-group-width: root.theme-group-width;
-                language-option-width: root.language-option-width;
-                language-group-width: root.language-group-width;
-                cache-action-width: root.cache-action-width;
-                clear-cache-confirmation-requested => {
-                  root.clear-cache-confirmation();
-                }
-                clean-cache-requested => {
-                  root.clean-cache-requested();
-                }
-                auto-sync-changed(enabled) => {
-                  root.auto-sync-changed(enabled);
-                }
-                gnome-integration-install-requested => {
-                  root.gnome-integration-install-requested();
-                }
-                gnome-integration-enabled-changed(enabled) => {
-                  root.gnome-integration-enabled-changed(enabled);
-                }
-                lock-screen-blur-selected(mode) => {
-                  root.lock-screen-blur-selected(mode);
-                }
-                lock-screen-display-selected(mode) => {
-                  root.lock-screen-display-selected(mode);
-                }
-                lock-screen-wallpaper-info-changed(enabled) => {
-                  root.lock-screen-wallpaper-info-changed(enabled);
-                }
-                wallpaper-source-selected(source) => {
-                  root.wallpaper-source-selected(source);
-                }
-                start-at-login-changed(enabled) => {
-                  root.start-at-login-changed(enabled);
-                }
-                keep-running-in-background-changed(enabled) => {
-                  root.keep-running-in-background-changed(enabled);
-                }
-                automatic-update-checks-changed(enabled) => {
-                  root.automatic-update-checks-changed(enabled);
-                }
-                update-proxy-saved(mode, url) => {
-                  root.update-proxy-saved(mode, url);
-                }
-                language-selected(language) => {
-                  root.language-selected(language);
-                }
-                history-limit-selected(limit) => {
-                  root.history-limit-selected(limit);
-                }
-                sync-interval-selected(minutes) => {
-                  root.sync-interval-selected(minutes);
-                }
-                theme-selected(theme) => {
-                  root.theme-selected(theme);
-                }
-                open-data-folder-requested => {
-                  root.open-data-folder-requested();
-                }
-                open-favorites-folder-requested => {
-                  root.open-favorites-folder-requested();
-                }
-                open-logs-folder-requested => {
-                  root.open-logs-folder-requested();
-                }
-                update-check-requested => {
-                  root.update-check-requested();
-                }
-                update-action-requested => {
-                  root.update-action-requested();
-                }
-              }
-            }
-          }
         }
-      
       }
     }
   }

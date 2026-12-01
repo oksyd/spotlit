@@ -4,7 +4,9 @@ use std::{
     sync::Arc,
 };
 
-use crate::core::{AppPaths, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError};
+use crate::core::{
+    AppPaths, BingQuality, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError,
+};
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
@@ -129,7 +131,18 @@ pub trait LockScreenService: Send + Sync {
 
 pub trait PlatformServices: Send + Sync {
     fn current_desktop_wallpaper(&self) -> Result<Option<PathBuf>>;
-    fn desktop_spotlight_creatives(&self) -> Result<Vec<DesktopSpotlightCreative>>;
+    #[cfg(target_os = "linux")]
+    fn localized_bing_captions(
+        &self,
+        _language: crate::core::CaptionLanguage,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        Ok(Default::default())
+    }
+
+    fn desktop_spotlight_creatives(
+        &self,
+        quality: BingQuality,
+    ) -> Result<Vec<DesktopSpotlightCreative>>;
     fn current_desktop_spotlight_metadata(&self) -> Result<Option<SpotlightMetadata>>;
     fn open_path(&self, path: &Path) -> Result<()>;
     fn open_url_in_chrome(&self, url: &str) -> Result<()>;
@@ -189,16 +202,16 @@ pub fn app_paths() -> Result<AppPaths> {
     }
 }
 
-pub fn wallpaper_source_dirs(paths: &AppPaths) -> Vec<PathBuf> {
+pub fn wallpaper_source_dirs() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        let _ = paths;
         windows::spotlight_source_dirs()
     }
 
     #[cfg(target_os = "linux")]
     {
-        linux::wallpaper_source_dirs(paths)
+        // Bing supplies archive entries with provider IDs. Its download cache is not a discovery source.
+        Vec::new()
     }
 }
 
@@ -211,18 +224,6 @@ pub fn wallpaper_target() -> Arc<dyn LockScreenService> {
     #[cfg(target_os = "linux")]
     {
         Arc::new(GnomeLockScreen)
-    }
-}
-
-pub fn wallpaper_apply_target_label() -> &'static str {
-    #[cfg(windows)]
-    {
-        "Lock Screen"
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        "Lock Screen"
     }
 }
 
@@ -338,7 +339,10 @@ impl PlatformServices for WindowsServices {
         windows::current_desktop_wallpaper()
     }
 
-    fn desktop_spotlight_creatives(&self) -> Result<Vec<DesktopSpotlightCreative>> {
+    fn desktop_spotlight_creatives(
+        &self,
+        _quality: BingQuality,
+    ) -> Result<Vec<DesktopSpotlightCreative>> {
         windows::desktop_spotlight_creatives()
     }
 
@@ -424,8 +428,18 @@ impl PlatformServices for LinuxServices {
         linux::current_desktop_wallpaper()
     }
 
-    fn desktop_spotlight_creatives(&self) -> Result<Vec<DesktopSpotlightCreative>> {
-        linux::refresh_bing_wallpapers(&self.bing_dir)
+    fn desktop_spotlight_creatives(
+        &self,
+        quality: BingQuality,
+    ) -> Result<Vec<DesktopSpotlightCreative>> {
+        linux::refresh_bing_wallpapers(&self.bing_dir, quality)
+    }
+
+    fn localized_bing_captions(
+        &self,
+        language: crate::core::CaptionLanguage,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        linux::localized_captions(&self.bing_dir, language)
     }
 
     fn current_desktop_spotlight_metadata(&self) -> Result<Option<SpotlightMetadata>> {

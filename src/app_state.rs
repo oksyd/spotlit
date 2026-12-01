@@ -299,6 +299,39 @@ impl AppState {
 
         let state = self.clone();
         let ui = app.as_weak();
+        app.on_caption_language_selected(move |value| {
+            use crate::core::CaptionLanguage;
+            let language = match value.as_str() {
+                "original" => CaptionLanguage::Original,
+                "zh-CN" => CaptionLanguage::Chinese,
+                "en" => CaptionLanguage::English,
+                "de" => CaptionLanguage::German,
+                _ => return clear_pending_settings_save(&ui, "Settings request failed"),
+            };
+            if !state.dispatch(Command::SetCaptionLanguage(language)) {
+                clear_pending_settings_save(&ui, "Settings request failed");
+            }
+        });
+
+        let state = self.clone();
+        let ui = app.as_weak();
+        app.on_bing_quality_selected(move |value| {
+            use crate::core::BingQuality;
+            let quality = match value.as_str() {
+                "auto" => BingQuality::Auto,
+                "full_hd" => BingQuality::FullHd,
+                "uhd" => BingQuality::Uhd,
+                _ => return clear_pending_settings_save(&ui, "Settings request failed"),
+            };
+            if !state.dispatch(Command::SetBingQuality(quality)) {
+                clear_pending_settings_save(&ui, "Settings request failed");
+            } else {
+                state.dispatch(Command::RefreshSources);
+            }
+        });
+
+        let state = self.clone();
+        let ui = app.as_weak();
         app.on_wallpaper_source_selected(move |source| {
             if !state.dispatch(Command::SetWallpaperSource(source.to_string())) {
                 clear_pending_settings_save(&ui, "Settings request failed");

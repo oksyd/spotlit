@@ -7,6 +7,7 @@ use std::{
 };
 
 use image::{Rgb, RgbImage};
+use jiff::Timestamp;
 
 use crate::core::{
     AppPaths, SpotlightMetadata, SpotlitCore, WallpaperId, WallpaperLibrary, WallpaperSource,
@@ -251,6 +252,67 @@ fn lock_screen_information_stays_paired_with_retained_images()
     fs::write(&orphan, "{}")?;
     core.prepare_lock_screen_image(&wallpaper)?;
     assert!(!orphan.exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn lock_screen_caption_language_changes_the_sidecar_but_never_the_image_or_credit()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use super::{CaptionLanguage, LanguageMode, lock_screen_info};
+    let root = temp_root("caption-language");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), Vec::new())?;
+    let source = root.join("source.png");
+    write_test_wallpaper(&source, 21)?;
+    let wp = core.import_wallpaper_file(&source)?.unwrap();
+    let name = "Emperor Antarctica";
+    let scene = "帝企鹅，毛德皇后地，南极洲";
+    let credit = "© Stefan Christmann/Nature Picture Library";
+    let wp = core.update_wallpaper_spotlight_metadata(
+        &wp.id,
+        SpotlightMetadata {
+            title: Some(name.into()),
+            content_id: Some("/th?id=OHR.EmperorAntarctica_ZH-CN2597241765".into()),
+            copyright: Some(format!("{scene} （{credit}）")),
+            ..Default::default()
+        },
+    )?;
+    let staged = core.prepare_lock_screen_image(&wp)?;
+    let original = fs::read(&staged)?;
+    let english = "Emperor penguins, Queen Maud Land, Antarctica";
+    let empty = Default::default();
+    let translations = [("EmperorAntarctica".to_owned(), english.to_owned())].into();
+    for (language, expected) in [
+        (CaptionLanguage::Original, scene),
+        (CaptionLanguage::English, english),
+        (CaptionLanguage::German, scene),
+        (CaptionLanguage::Original, scene),
+    ] {
+        let mut config = core.config().clone();
+        config.language = LanguageMode::German;
+        config.caption_language = language;
+        core.update_config(config)?;
+        core.refresh_lock_screen_captions(if language == CaptionLanguage::English {
+            &translations
+        } else {
+            &empty
+        })?;
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(lock_screen_info::info_path(&staged))?)?;
+        assert_eq!(info["description"], expected);
+        assert_eq!(info["credit"], credit);
+        assert!(info["title"].is_null());
+        assert_eq!(fs::read(&staged)?, original);
+        assert_eq!(
+            SpotlitCore::open(paths.clone(), Vec::new())?
+                .wallpaper(&wp.id)
+                .unwrap()
+                .display_title(),
+            name
+        );
+        assert!(core.last_applied().is_none());
+    }
     Ok(())
 }
 
@@ -544,6 +606,26 @@ fn trim_unretained_cache_keeps_current_and_favorites()
     assert!(core.wallpaper(&favorite.id).is_some());
     assert!(core.wallpaper(&removable.id).is_none());
     assert!(core.wallpaper(&current.id).is_some());
+
+    drop(core);
+    let mut core = SpotlitCore::open(AppPaths::new(root.join("data")), vec![source_dir])?;
+    assert_eq!(core.scan_spotlight_wallpapers()?.inserted, 0);
+    assert!(!removable.cached_path.exists());
+    assert!(
+        removable
+            .thumbnail_path
+            .as_ref()
+            .is_some_and(|path| !path.exists())
+    );
+    assert!(core.wallpaper(&removable.id).is_none());
+    assert!(
+        core.import_wallpaper_file_deferred_thumbnail(&removable_image)?
+            .is_some()
+    );
+    assert!(
+        core.discover_wallpaper_file(&removable_image, None)?
+            .is_some()
+    );
 
     Ok(())
 }
@@ -903,6 +985,104 @@ fn library_load_normalizes_legacy_last_seen_at()
     assert_eq!(wallpaper.last_seen_at, Some(wallpaper.discovered_at));
     assert!(wallpaper.spotlight.is_empty());
     assert!(fs::read_to_string(&paths.library_file)?.contains("last_seen_at"));
+
+    Ok(())
+}
+
+#[test]
+fn library_preserves_legacy_timestamps_on_load_and_save()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("library-timestamps");
+    let paths = AppPaths::new(root.join("data"));
+    paths.ensure_dirs()?;
+    let cached_path = paths.wallpaper_dir.join("legacy.jpg");
+    let favorite_path = paths.favorite_dir.join("legacy.jpg");
+    fs::write(&cached_path, b"cached image bytes")?;
+    fs::write(&favorite_path, b"favorite image bytes")?;
+    let id = WallpaperId::new("legacy-id");
+
+    for (stored, canonical) in [
+        ("2024-01-02T03:04:05Z", "2024-01-02T03:04:05Z"),
+        ("2024-01-02T03:04:05.123Z", "2024-01-02T03:04:05.123Z"),
+        ("2024-01-02T03:04:05.123456Z", "2024-01-02T03:04:05.123456Z"),
+        (
+            "2024-01-02T03:04:05.123456789Z",
+            "2024-01-02T03:04:05.123456789Z",
+        ),
+        (
+            "2024-01-02T11:04:05.123456789+08:00",
+            "2024-01-02T03:04:05.123456789Z",
+        ),
+        ("2024-01-01T22:04:05-05:00", "2024-01-02T03:04:05Z"),
+        (
+            "1969-12-31T23:59:59.999999999Z",
+            "1969-12-31T23:59:59.999999999Z",
+        ),
+    ] {
+        let expected: Timestamp = canonical.parse()?;
+        let library_json = serde_json::json!({
+            "wallpapers": {
+                "legacy-id": {
+                    "id": "legacy-id",
+                    "source_path": cached_path,
+                    "cached_path": cached_path,
+                    "thumbnail_path": null,
+                    "favorite_path": favorite_path,
+                    "spotlight": { "title": "Original wallpaper title" },
+                    "width": 1920,
+                    "height": 1080,
+                    "sha256": "legacy-sha",
+                    "discovered_at": stored,
+                    "last_seen_at": stored,
+                    "favorited_at": stored,
+                    "last_synced_at": stored
+                }
+            },
+            "daily_wallpaper_id": "legacy-id",
+            "last_applied": {
+                "id": "legacy-id",
+                "title": "Original wallpaper title",
+                "applied_at": stored
+            }
+        });
+        fs::write(
+            &paths.library_file,
+            serde_json::to_vec_pretty(&library_json)?,
+        )?;
+
+        let library = WallpaperLibrary::load(paths.library_file.clone())?;
+        library.save()?;
+        let reloaded = WallpaperLibrary::load(paths.library_file.clone())?;
+        assert_eq!(reloaded.list().len(), 1, "{stored}");
+        let wallpaper = reloaded.get(&id).expect("legacy wallpaper was preserved");
+        assert_eq!(wallpaper.discovered_at, expected, "{stored}");
+        assert_eq!(wallpaper.last_seen_at, Some(expected), "{stored}");
+        assert_eq!(wallpaper.favorited_at, Some(expected), "{stored}");
+        assert_eq!(wallpaper.last_synced_at, Some(expected), "{stored}");
+        assert_eq!(wallpaper.favorite_path.as_ref(), Some(&favorite_path));
+        assert_eq!(wallpaper.cached_path, cached_path);
+        assert_eq!(wallpaper.display_title(), "Original wallpaper title");
+        assert_eq!(reloaded.daily_wallpaper().unwrap().id, id);
+        let applied = reloaded.last_applied().expect("last applied was preserved");
+        assert_eq!(applied.id, id);
+        assert_eq!(applied.title, "Original wallpaper title");
+        assert_eq!(applied.applied_at, expected, "{stored}");
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.library_file)?)?;
+        for field in [
+            "discovered_at",
+            "last_seen_at",
+            "favorited_at",
+            "last_synced_at",
+        ] {
+            assert_eq!(
+                saved["wallpapers"]["legacy-id"][field], canonical,
+                "{stored}"
+            );
+        }
+        assert_eq!(saved["last_applied"]["applied_at"], canonical, "{stored}");
+    }
 
     Ok(())
 }

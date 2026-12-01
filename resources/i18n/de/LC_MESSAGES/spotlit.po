@@ -7,6 +7,105 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+msgid "Clearing wallpaper history"
+msgstr "Bildverlauf wird gelöscht"
+
+msgid "Wallpaper history cleared"
+msgstr "Bildverlauf gelöscht"
+
+msgid "Wallpaper history cleared: {} removed"
+msgstr "{} Bilder aus dem Verlauf entfernt"
+
+msgid "Could not clear wallpaper history"
+msgstr "Bildverlauf konnte nicht gelöscht werden"
+
+msgid "Press Escape to cancel history cleanup."
+msgstr "Esc drücken, um die Bereinigung abzubrechen."
+
+msgid "Library & Storage"
+msgstr "Bibliothek & Speicher"
+
+msgid "Software Updates"
+msgstr "Software-Updates"
+
+msgid "Startup and background"
+msgstr "Start und Hintergrund"
+
+msgid "Appearance"
+msgstr "Darstellung"
+
+msgid "Release"
+msgstr "Version"
+
+msgid "Connection"
+msgstr "Verbindung"
+
+msgid "Wallpaper history"
+msgstr "Bildverlauf"
+
+msgid "Clear wallpaper history"
+msgstr "Bildverlauf löschen"
+
+msgid "Open folder"
+msgstr "Ordner öffnen"
+
+msgid "Cleanup"
+msgstr "Bereinigung"
+
+msgid "The current wallpaper and favorites are kept."
+msgstr "Das aktuelle Bild und die Favoriten bleiben erhalten."
+
+msgid "AUTOMATIC WALLPAPER"
+msgstr "AUTOMATISCHER WECHSEL"
+
+msgid "Wallpaper source"
+msgstr "Bildquelle"
+
+msgid "Automatically change lock screen wallpaper"
+msgstr "Sperrbild automatisch wechseln"
+
+msgid "Enabling this changes the wallpaper immediately."
+msgstr "Beim Einschalten wird das Sperrbild sofort gewechselt."
+
+msgid "DOWNLOADS"
+msgstr "DOWNLOADS"
+
+msgid "Bing download quality"
+msgstr "Bing-Downloadqualität"
+
+msgid "Keep screen on while locked"
+msgstr "Bei Sperre Bildschirm anlassen"
+
+msgid "Wallpaper blur"
+msgstr "Hintergrundunschärfe"
+
+msgid "GENERAL"
+msgstr "ALLGEMEIN"
+
+msgid "SOFTWARE UPDATES"
+msgstr "SOFTWARE-UPDATES"
+
+msgid "Version status"
+msgstr "Versionsstatus"
+
+msgid "Data"
+msgstr "Daten"
+
+msgid "Logs"
+msgstr "Protokolle"
+
+msgid "Description language"
+msgstr "Beschreibungssprache"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Bing quality"
+msgstr "Bing-Qualität"
+
+msgid "Match display"
+msgstr "An Bildschirm anpassen"
+
 msgid "Daily Bing"
 msgstr "Tägliches Bing"
 
@@ -66,6 +165,9 @@ msgstr "Neueste"
 
 msgid "Apply to Lock Screen"
 msgstr "Als Sperrbild anwenden"
+
+msgid "Select a wallpaper"
+msgstr "Hintergrundbild auswählen"
 
 msgid "Added to favorites"
 msgstr "Zu Favoriten hinzugefügt"
@@ -340,11 +442,15 @@ msgstr "Version v{} verfügbar"
 msgid "Up to date (v{})"
 msgstr "Aktuell (v{})"
 
-msgid "{} wallpapers"
-msgstr "{} Hintergrundbilder"
+msgid "{n} wallpaper"
+msgid_plural "{n} wallpapers"
+msgstr[0] "{n} Hintergrundbild"
+msgstr[1] "{n} Hintergrundbilder"
 
-msgid "{} favorites"
-msgstr "{} Favoriten"
+msgid "{n} favorite"
+msgid_plural "{n} favorites"
+msgstr[0] "{n} Favorit"
+msgstr[1] "{n} Favoriten"
 
 msgid "{} minutes"
 msgstr "{} Minuten"

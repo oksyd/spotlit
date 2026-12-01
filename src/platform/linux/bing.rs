@@ -6,7 +6,9 @@ use std::{
     time::Duration,
 };
 
-use crate::core::{AppPaths, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError};
+use crate::core::{
+    AppPaths, BingQuality, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError,
+};
 use reqx::blocking::{Client, ClientBuilder};
 use serde::{Deserialize, Serialize};
 
@@ -27,14 +29,22 @@ pub fn bing_wallpaper_dir(paths: &AppPaths) -> PathBuf {
     paths.data_dir.join("bing")
 }
 
-pub fn refresh_bing_wallpapers(cache_dir: &Path) -> Result<Vec<DesktopSpotlightCreative>> {
+pub fn refresh_bing_wallpapers(
+    cache_dir: &Path,
+    quality: BingQuality,
+) -> Result<Vec<DesktopSpotlightCreative>> {
+    let prefer_uhd = match quality {
+        BingQuality::FullHd => false,
+        BingQuality::Uhd => true,
+        BingQuality::Auto => super::display::needs_uhd().unwrap_or(true),
+    };
     fs::create_dir_all(cache_dir).map_err(|source| SpotlitError::io(cache_dir, source))?;
 
     let mut creatives = Vec::new();
     for &market in BING_MARKETS {
         let metadata_path = market_metadata_path(cache_dir, market);
 
-        match fresh_cached_creatives(cache_dir, &metadata_path, market) {
+        match fresh_cached_creatives(cache_dir, &metadata_path, market, prefer_uhd) {
             Ok(Some(mut market_creatives)) => {
                 creatives.append(&mut market_creatives);
                 continue;
@@ -46,14 +56,19 @@ pub fn refresh_bing_wallpapers(cache_dir: &Path) -> Result<Vec<DesktopSpotlightC
         }
 
         match fetch_latest_bing_archive(market).and_then(|archive| {
-            let creatives = cache_archive_images(cache_dir, &archive, market)?;
+            let creatives = cache_archive_images(cache_dir, &archive, market, prefer_uhd)?;
             write_archive_metadata(&metadata_path, &archive)?;
             Ok(creatives)
         }) {
             Ok(mut market_creatives) => creatives.append(&mut market_creatives),
             Err(error) => {
                 tracing::warn!(%error, market, "failed to refresh Bing wallpaper");
-                creatives.append(&mut cached_creatives(cache_dir, &metadata_path, market)?);
+                creatives.append(&mut cached_creatives(
+                    cache_dir,
+                    &metadata_path,
+                    market,
+                    prefer_uhd,
+                )?);
             }
         }
     }
@@ -69,6 +84,7 @@ fn fresh_cached_creatives(
     cache_dir: &Path,
     metadata_path: &Path,
     market: &str,
+    prefer_uhd: bool,
 ) -> Result<Option<Vec<DesktopSpotlightCreative>>> {
     let Some(modified_at) = metadata_path
         .metadata()
@@ -93,19 +109,22 @@ fn fresh_cached_creatives(
         return Ok(None);
     }
 
-    cache_archive_images(cache_dir, &archive, market).map(Some)
+    cache_archive_images(cache_dir, &archive, market, prefer_uhd).map(Some)
 }
 
 fn cached_creatives(
     cache_dir: &Path,
     metadata_path: &Path,
     market: &str,
+    prefer_uhd: bool,
 ) -> Result<Vec<DesktopSpotlightCreative>> {
     let Some(archive) = read_cached_archive(metadata_path)? else {
         return Ok(Vec::new());
     };
 
-    Ok(existing_creatives_from_archive(cache_dir, &archive, market))
+    Ok(existing_creatives_from_archive(
+        cache_dir, &archive, market, prefer_uhd,
+    ))
 }
 
 fn read_cached_archive(metadata_path: &Path) -> Result<Option<BingArchive>> {
@@ -121,7 +140,11 @@ fn read_cached_archive(metadata_path: &Path) -> Result<Option<BingArchive>> {
 }
 
 fn fetch_latest_bing_archive(market: &str) -> Result<BingArchive> {
-    bing_client()?
+    fetch_archive(bing_client()?, market, ACCEPT_LANGUAGE)
+}
+
+fn fetch_archive(client: &Client, market: &str, language: &str) -> Result<BingArchive> {
+    client
         .get("/HPImageArchive.aspx")
         .query_pair("format", "js")
         .query_pair("idx", "0")
@@ -129,7 +152,7 @@ fn fetch_latest_bing_archive(market: &str) -> Result<BingArchive> {
         .query_pair("mkt", market)
         .try_header("User-Agent", USER_AGENT)
         .map_err(|source| SpotlitError::platform(format!("build Bing metadata request: {source}")))?
-        .try_header("Accept-Language", ACCEPT_LANGUAGE)
+        .try_header("Accept-Language", language)
         .map_err(|source| SpotlitError::platform(format!("build Bing metadata request: {source}")))?
         .max_response_body_bytes(BING_METADATA_MAX_BYTES)
         .send_json::<BingArchive>()
@@ -140,6 +163,7 @@ fn cache_archive_images(
     cache_dir: &Path,
     archive: &BingArchive,
     market: &str,
+    prefer_uhd: bool,
 ) -> Result<Vec<DesktopSpotlightCreative>> {
     if archive.images.is_empty() {
         return Err(SpotlitError::platform(
@@ -149,8 +173,8 @@ fn cache_archive_images(
 
     let mut creatives = Vec::with_capacity(archive.images.len());
     for (index, image) in archive.images.iter().enumerate() {
-        match cache_archive_image(cache_dir, image, market, index == 0) {
-            Ok(creative) => creatives.push(creative),
+        match cache_archive_image(cache_dir, image, market, prefer_uhd, download_image) {
+            Ok(path) => creatives.push(creative_from_image(path, image, index == 0)),
             Err(error) => {
                 tracing::warn!(%error, market, image_index = index, "failed to cache Bing image");
             }
@@ -164,6 +188,7 @@ fn existing_creatives_from_archive(
     cache_dir: &Path,
     archive: &BingArchive,
     market: &str,
+    prefer_uhd: bool,
 ) -> Vec<DesktopSpotlightCreative> {
     archive
         .images
@@ -171,8 +196,12 @@ fn existing_creatives_from_archive(
         .enumerate()
         .filter_map(|(index, image)| {
             let path = image_path(cache_dir, image, market);
-            path.exists()
-                .then(|| creative_from_image(path, image, index == 0))
+            let uhd = path.with_extension("uhd.jpg");
+            let candidates = if prefer_uhd { [uhd, path] } else { [path, uhd] };
+            candidates
+                .into_iter()
+                .find(|p| p.is_file())
+                .map(|p| creative_from_image(p, image, index == 0))
         })
         .collect()
 }
@@ -181,19 +210,66 @@ fn cache_archive_image(
     cache_dir: &Path,
     image: &BingImage,
     market: &str,
-    is_current: bool,
-) -> Result<DesktopSpotlightCreative> {
-    let path = image_path(cache_dir, image, market);
-
-    if !path.exists() {
-        download_image(&image.url, &path)?;
+    prefer_uhd: bool,
+    mut download: impl FnMut(&str, &Path, bool) -> Result<()>,
+) -> Result<PathBuf> {
+    let hd = image_path(cache_dir, image, market);
+    let uhd = hd.with_extension("uhd.jpg");
+    if prefer_uhd {
+        if uhd.is_file() {
+            return Ok(uhd);
+        }
+        let retry_marker = hd.with_extension("uhd-retry");
+        let recently_failed = retry_marker
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|mtime| mtime.elapsed().ok())
+            .is_some_and(|age| age < BING_METADATA_MAX_AGE);
+        if !(recently_failed && hd.is_file())
+            && let Some(url) = uhd_url(image)
+        {
+            match download(&url, &uhd, true) {
+                Ok(()) => {
+                    let _ = fs::remove_file(retry_marker);
+                    return Ok(uhd);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Bing UHD unavailable; using archive image");
+                    let _ = fs::write(retry_marker, []);
+                }
+            }
+        }
     }
-
-    Ok(creative_from_image(path, image, is_current))
+    if !hd.is_file()
+        && let Err(error) = download(&image.url, &hd, false)
+    {
+        if uhd.is_file() {
+            return Ok(uhd);
+        }
+        return Err(error);
+    }
+    Ok(hd)
 }
 
-fn download_image(url: &str, path: &Path) -> Result<()> {
+fn uhd_url(image: &BingImage) -> Option<String> {
+    let base = image.urlbase.as_deref()?.strip_prefix("/th?id=OHR.")?;
+    let id = base.split('&').next()?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(format!("/th?id=OHR.{id}_UHD.jpg"))
+}
+
+fn download_image(url: &str, path: &Path, uhd: bool) -> Result<()> {
     let tmp_path = path.with_extension("download");
+    let cleanup = std::mem::DropGuard::new(&tmp_path, |tmp| {
+        let _ = fs::remove_file(tmp);
+    });
 
     {
         let mut file =
@@ -210,26 +286,96 @@ fn download_image(url: &str, path: &Path) -> Result<()> {
             .map_err(|source| SpotlitError::io(&tmp_path, source))?;
     }
 
+    let (width, height) = image::ImageReader::open(&tmp_path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|source| SpotlitError::io(&tmp_path, source))?
+        .into_dimensions()
+        .map_err(|source| SpotlitError::image(&tmp_path, source))?;
+    if uhd && (width < 3840 || height < 2160) {
+        return Err(SpotlitError::platform(format!(
+            "Bing UHD returned {width}x{height}"
+        )));
+    }
     fs::rename(&tmp_path, path).map_err(|source| SpotlitError::io(path, source))?;
+    std::mem::DropGuard::dismiss(cleanup);
     Ok(())
 }
 
-fn bing_client() -> Result<&'static Client> {
-    BING_CLIENT
-        .get_or_init(|| {
-            let builder = Client::builder(BING_HOST)
-                .client_name("spotlit")
-                .request_timeout(Duration::from_secs(20))
-                .total_timeout(Some(Duration::from_secs(45)))
-                .connect_timeout(Duration::from_secs(10))
-                .max_response_body_bytes(BING_METADATA_MAX_BYTES);
+pub(crate) fn localized_captions(
+    cache_dir: &Path,
+    language: crate::core::CaptionLanguage,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let Some(market) = language.bing_market() else {
+        return Ok(Default::default());
+    };
+    let path = cache_dir.join(format!("captions-{market}.json"));
+    let cached = read_cached_archive(&path).unwrap_or(None);
+    let fresh = path
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age < BING_METADATA_MAX_AGE);
+    let archive = match cached {
+        Some(a) if fresh => a,
+        stale => {
+            static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
+            match client_for("https://global.bing.com", &CLIENT)
+                .and_then(|client| fetch_archive(client, market, market))
+            {
+                Ok(archive) => {
+                    fs::create_dir_all(cache_dir).map_err(|e| SpotlitError::io(cache_dir, e))?;
+                    write_archive_metadata(&path, &archive)?;
+                    archive
+                }
+                Err(err) => stale.ok_or(err)?,
+            }
+        }
+    };
+    Ok(captions_for_market(&archive, market))
+}
 
-            configure_bing_proxy(builder)?
-                .build()
-                .map_err(|source| source.to_string())
+fn captions_for_market(
+    archive: &BingArchive,
+    market: &str,
+) -> std::collections::BTreeMap<String, String> {
+    use crate::core::lock_screen_info::{bing_identity, bing_information};
+    archive
+        .images
+        .iter()
+        .filter_map(|image| {
+            let (slug, actual_market) = bing_identity(image.urlbase.as_deref()?)?;
+            if !actual_market.eq_ignore_ascii_case(market) {
+                return None;
+            }
+            let scene = bing_information(image.copyright.as_deref()?).0?.trim();
+            (!scene.is_empty()).then(|| (slug.to_owned(), scene.chars().take(600).collect()))
         })
-        .as_ref()
-        .map_err(|error| SpotlitError::platform(format!("initialize Bing HTTP client: {error}")))
+        .collect()
+}
+
+fn bing_client() -> Result<&'static Client> {
+    client_for(BING_HOST, &BING_CLIENT)
+}
+
+fn client_for(
+    host: &str,
+    cell: &'static OnceLock<std::result::Result<Client, String>>,
+) -> Result<&'static Client> {
+    cell.get_or_init(|| {
+        let builder = Client::builder(host)
+            .client_name("spotlit")
+            .request_timeout(Duration::from_secs(20))
+            .total_timeout(Some(Duration::from_secs(45)))
+            .connect_timeout(Duration::from_secs(10))
+            .max_response_body_bytes(BING_METADATA_MAX_BYTES);
+
+        configure_bing_proxy(builder)?
+            .build()
+            .map_err(|source| source.to_string())
+    })
+    .as_ref()
+    .map_err(|error| SpotlitError::platform(format!("initialize Bing HTTP client: {error}")))
 }
 
 fn configure_bing_proxy(builder: ClientBuilder) -> std::result::Result<ClientBuilder, String> {
@@ -291,10 +437,9 @@ fn metadata_from_image(image: &BingImage) -> SpotlightMetadata {
     let title = english_visible_text(image.title.clone())
         .filter(|_| !localized_to_chinese)
         .or_else(|| fallback_title_from_image(image));
-    let copyright = english_visible_text(image.copyright.clone()).filter(|_| !localized_to_chinese);
-    let caption = english_visible_text(image.title.clone())
-        .filter(|_| !localized_to_chinese)
-        .or_else(|| copyright.clone());
+    // The archive combines the scene description and attribution in one localized line.
+    let copyright = image.copyright.clone().and_then(non_empty);
+    let caption = english_visible_text(image.title.clone()).filter(|_| !localized_to_chinese);
     let info_url = image
         .copyrightlink
         .as_deref()
@@ -535,7 +680,7 @@ mod tests {
             fs::write(image_path(&cache_dir, image, "en-US"), b"cached")?;
         }
 
-        let creatives = cache_archive_images(&cache_dir, &archive, "en-US")?;
+        let creatives = cache_archive_images(&cache_dir, &archive, "en-US", false)?;
 
         assert_eq!(creatives.len(), 2);
         assert!(creatives[0].is_current);
@@ -573,7 +718,7 @@ mod tests {
             b"cached",
         )?;
 
-        let creatives = existing_creatives_from_archive(&cache_dir, &archive, "en-US");
+        let creatives = existing_creatives_from_archive(&cache_dir, &archive, "en-US", false);
 
         assert_eq!(creatives.len(), 1);
         assert!(!creatives[0].is_current);
@@ -584,6 +729,95 @@ mod tests {
 
         fs::remove_dir_all(cache_dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn uhd_upgrade_keeps_legacy_file_and_reuses_the_selected_variant() -> Result<()> {
+        let cache = unique_test_dir("bing-upgrade");
+        fs::create_dir_all(&cache).unwrap();
+        let image = test_image(
+            "/th?id=hd",
+            "/th?id=OHR.Test_EN-US123&extra=1",
+            "20261201",
+            "abc",
+        );
+        let hd = image_path(&cache, &image, "en-US");
+        fs::write(&hd, b"original").unwrap();
+        let uhd = cache_archive_image(&cache, &image, "en-US", true, |url, path, uhd| {
+            assert!(uhd);
+            assert_eq!(url, "/th?id=OHR.Test_EN-US123_UHD.jpg");
+            fs::write(path, b"new image").unwrap();
+            Ok(())
+        })?;
+        assert_ne!(hd, uhd);
+        assert_eq!(fs::read(&hd).unwrap(), b"original");
+        for (prefer_uhd, expected) in [(false, &hd), (true, &uhd)] {
+            let actual = cache_archive_image(&cache, &image, "en-US", prefer_uhd, |_, _, _| {
+                panic!("cache hit")
+            })?;
+            assert_eq!(&actual, expected);
+        }
+        fs::remove_dir_all(cache).unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_uhd_falls_back_and_does_not_retry_on_every_refresh() -> Result<()> {
+        let cache = unique_test_dir("bing-uhd-fallback");
+        fs::create_dir_all(&cache).unwrap();
+        let image = test_image(
+            "/th?id=archive",
+            "/th?id=OHR.Test_EN-US123",
+            "20261201",
+            "abc",
+        );
+        let mut requests = Vec::new();
+        let fallback = cache_archive_image(&cache, &image, "en-US", true, |url, path, uhd| {
+            requests.push(url.to_owned());
+            if uhd {
+                return Err(SpotlitError::platform("not found"));
+            }
+            fs::write(path, b"fallback").unwrap();
+            Ok(())
+        })?;
+        assert_eq!(
+            requests,
+            ["/th?id=OHR.Test_EN-US123_UHD.jpg", "/th?id=archive"]
+        );
+        assert_eq!(fallback, image_path(&cache, &image, "en-US"));
+        assert!(!fallback.with_extension("uhd.jpg").exists());
+        let cached = cache_archive_image(&cache, &image, "en-US", true, |_, _, _| {
+            panic!("retry too soon")
+        })?;
+        assert_eq!(cached, fallback);
+        fs::remove_dir_all(cache).unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn regional_captions_require_matching_market_and_never_include_the_credit() {
+        let mut en = test_image(
+            "",
+            "/th?id=OHR.EmperorAntarctica_EN-GB9528770369",
+            "20261201",
+            "",
+        );
+        en.copyright = Some("Emperor penguins, Queen Maud Land, Antarctica (© Agency (UK))".into());
+        let mut de = en.clone();
+        de.urlbase = Some("/th?id=OHR.EmperorAntarctica_DE-DE3841709810".into());
+        de.copyright = Some("Kaiserpinguine, Antarktis (© Andere Agentur)".into());
+        let archive = BingArchive {
+            images: vec![en, de],
+        };
+        assert_eq!(
+            captions_for_market(&archive, "en-GB")["EmperorAntarctica"],
+            "Emperor penguins, Queen Maud Land, Antarctica"
+        );
+        assert_eq!(
+            captions_for_market(&archive, "de-DE")["EmperorAntarctica"],
+            "Kaiserpinguine, Antarktis"
+        );
+        assert!(captions_for_market(&archive, "zh-CN").is_empty());
     }
 
     #[test]
@@ -602,7 +836,10 @@ mod tests {
 
         assert_eq!(metadata.title.as_deref(), Some("Boneyard Beach"));
         assert_eq!(metadata.caption, None);
-        assert_eq!(metadata.copyright, None);
+        assert_eq!(
+            metadata.copyright.as_deref(),
+            Some("博尼亚德海滩上的漂流木, 亨廷岛, 南卡罗来纳州, 美国")
+        );
         assert_eq!(metadata.info_url, None);
         assert_eq!(
             metadata.spotlight_id.as_deref(),

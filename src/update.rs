@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::{Read, Write},
+    mem::DropGuard,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -631,6 +632,30 @@ fn download_package(
     destination: &Path,
     expected_sha256: &str,
 ) -> Result<()> {
+    let mut response = client
+        .get(format!("{RELEASE_ASSET_PATH_PREFIX}{}", asset.id))
+        .try_header("User-Agent", USER_AGENT)
+        .context("build GitHub package request")?
+        .try_header("Accept", "application/octet-stream")
+        .context("build GitHub package request")?
+        .try_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+        .context("build GitHub package request")?
+        .send_stream()
+        .with_context(|| format!("download release package {}", asset.name))?;
+    ensure!(
+        response.status().as_u16() == 200,
+        "GitHub package request returned HTTP {}",
+        response.status().as_u16()
+    );
+    store_verified_package(&mut response, asset, destination, expected_sha256)
+}
+
+fn store_verified_package(
+    response: &mut impl Read,
+    asset: &ReleaseAsset,
+    destination: &Path,
+    expected_sha256: &str,
+) -> Result<()> {
     let part_path = destination.with_extension(format!(
         "{}.part",
         destination
@@ -639,72 +664,54 @@ fn download_package(
             .unwrap_or("download")
     ));
     remove_file_if_exists(&part_path)?;
-
-    let result = (|| {
-        let mut response = client
-            .get(format!("{RELEASE_ASSET_PATH_PREFIX}{}", asset.id))
-            .try_header("User-Agent", USER_AGENT)
-            .context("build GitHub package request")?
-            .try_header("Accept", "application/octet-stream")
-            .context("build GitHub package request")?
-            .try_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .context("build GitHub package request")?
-            .send_stream()
-            .with_context(|| format!("download release package {}", asset.name))?;
-        ensure!(
-            response.status().as_u16() == 200,
-            "GitHub package request returned HTTP {}",
-            response.status().as_u16()
-        );
-
-        let mut file = File::create(&part_path)
-            .with_context(|| format!("create update package {}", part_path.display()))?;
-        let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 64 * 1024];
-        let mut downloaded = 0_u64;
-        loop {
-            let read = response
-                .read_chunk(&mut buffer)
-                .with_context(|| format!("read update package {}", asset.name))?;
-            if read == 0 {
-                break;
-            }
-            downloaded = downloaded.saturating_add(read as u64);
-            ensure!(
-                downloaded <= asset.size && downloaded <= PACKAGE_MAX_BYTES,
-                "downloaded update package exceeds its declared size"
-            );
-            file.write_all(&buffer[..read])
-                .with_context(|| format!("write update package {}", part_path.display()))?;
-            hasher.update(&buffer[..read]);
+    let cleanup = DropGuard::new(&part_path, |path| {
+        let _ = fs::remove_file(path);
+    });
+    let mut file = File::create(&part_path)
+        .with_context(|| format!("create update package {}", part_path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut downloaded = 0_u64;
+    loop {
+        let read = match response.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result.with_context(|| format!("read update package {}", asset.name))?,
+        };
+        if read == 0 {
+            break;
         }
-        file.sync_all()
-            .with_context(|| format!("flush update package {}", part_path.display()))?;
+        downloaded = downloaded.saturating_add(read as u64);
         ensure!(
-            downloaded == asset.size,
-            "downloaded update package size does not match GitHub metadata"
+            downloaded <= asset.size && downloaded <= PACKAGE_MAX_BYTES,
+            "downloaded update package exceeds its declared size"
         );
-        let actual_sha256 = bytes_to_lower_hex(hasher.finalize().as_ref());
-        ensure!(
-            actual_sha256 == expected_sha256,
-            "downloaded update package failed SHA-256 verification"
-        );
-
-        remove_file_if_exists(destination)?;
-        fs::rename(&part_path, destination).with_context(|| {
-            format!(
-                "commit update package from {} to {}",
-                part_path.display(),
-                destination.display()
-            )
-        })?;
-        Ok(())
-    })();
-
-    if result.is_err() {
-        let _ = fs::remove_file(&part_path);
+        file.write_all(&buffer[..read])
+            .with_context(|| format!("write update package {}", part_path.display()))?;
+        hasher.update(&buffer[..read]);
     }
-    result
+    file.sync_all()
+        .with_context(|| format!("flush update package {}", part_path.display()))?;
+    ensure!(
+        downloaded == asset.size,
+        "downloaded update package size does not match GitHub metadata"
+    );
+    let actual_sha256 = bytes_to_lower_hex(hasher.finalize().as_ref());
+    ensure!(
+        actual_sha256 == expected_sha256,
+        "downloaded update package failed SHA-256 verification"
+    );
+    drop(file);
+
+    remove_file_if_exists(destination)?;
+    fs::rename(&part_path, destination).with_context(|| {
+        format!(
+            "commit update package from {} to {}",
+            part_path.display(),
+            destination.display()
+        )
+    })?;
+    DropGuard::dismiss(cleanup);
+    Ok(())
 }
 
 fn hash_file(path: &Path) -> Result<String> {
@@ -907,6 +914,9 @@ fn extract_windows_package(
     }
     fs::create_dir_all(staged_dir)
         .with_context(|| format!("create update staging {}", staged_dir.display()))?;
+    let cleanup = DropGuard::new(staged_dir, |path| {
+        let _ = fs::remove_dir_all(path);
+    });
 
     let file = File::open(package_path)
         .with_context(|| format!("open update archive {}", package_path.display()))?;
@@ -958,6 +968,7 @@ fn extract_windows_package(
             .sync_all()
             .with_context(|| format!("flush staged update file {}", destination.display()))?;
     }
+    DropGuard::dismiss(cleanup);
     Ok(())
 }
 
@@ -1382,6 +1393,112 @@ mod tests {
     }
 
     #[test]
+    fn package_download_cleans_partial_files_on_verification_failure() {
+        let directory = TestDirectory::new("package-verification-failure");
+        let destination = directory.0.join("update.deb");
+        let partial = destination.with_extension("deb.part");
+        for (contents, size, digest) in [
+            (
+                b"short".as_slice(),
+                10,
+                bytes_to_lower_hex(Sha256::digest(b"short").as_ref()),
+            ),
+            (
+                b"too long".as_slice(),
+                3,
+                bytes_to_lower_hex(Sha256::digest(b"too long").as_ref()),
+            ),
+            (b"changed".as_slice(), 7, "0".repeat(64)),
+        ] {
+            fs::write(&destination, b"previous").unwrap();
+            fs::write(&partial, b"stale partial").unwrap();
+            let result = super::store_verified_package(
+                &mut std::io::Cursor::new(contents),
+                &asset(1, "update.deb", size),
+                &destination,
+                &digest,
+            );
+            assert!(result.is_err());
+            assert!(!partial.exists());
+            assert_eq!(fs::read(&destination).unwrap(), b"previous");
+        }
+    }
+
+    #[test]
+    fn package_download_cleans_partial_files_after_read_and_commit_errors() {
+        struct FailingReader(bool);
+        impl std::io::Read for FailingReader {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(std::io::Error::other("injected read failure"));
+                }
+                buffer[0] = b'x';
+                Ok(1)
+            }
+        }
+
+        let directory = TestDirectory::new("package-io-failure");
+        let destination = directory.0.join("update.deb");
+        let partial = destination.with_extension("deb.part");
+        fs::write(&destination, b"previous").unwrap();
+        assert!(
+            super::store_verified_package(
+                &mut FailingReader(false),
+                &asset(1, "update.deb", 2),
+                &destination,
+                &"0".repeat(64)
+            )
+            .is_err()
+        );
+        assert!(!partial.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"previous");
+
+        fs::remove_file(&destination).unwrap();
+        fs::create_dir(&destination).unwrap();
+        let digest = bytes_to_lower_hex(Sha256::digest(b"verified").as_ref());
+        assert!(
+            super::store_verified_package(
+                &mut std::io::Cursor::new(b"verified"),
+                &asset(1, "update.deb", 8),
+                &destination,
+                &digest
+            )
+            .is_err()
+        );
+        assert!(!partial.exists());
+        assert!(destination.is_dir());
+    }
+
+    #[test]
+    fn package_download_commits_verified_contents_and_retries_interrupted_reads() {
+        struct InterruptedOnce(std::io::Cursor<&'static [u8]>, bool);
+        impl std::io::Read for InterruptedOnce {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if !std::mem::replace(&mut self.1, true) {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                std::io::Read::read(&mut self.0, buffer)
+            }
+        }
+
+        let directory = TestDirectory::new("package-verified");
+        let destination = directory.0.join("update.deb");
+        fs::write(&destination, b"previous").unwrap();
+        let contents = b"verified";
+        let digest = bytes_to_lower_hex(Sha256::digest(contents).as_ref());
+        let mut reader = InterruptedOnce(std::io::Cursor::new(contents), false);
+        super::store_verified_package(
+            &mut reader,
+            &asset(1, "update.deb", 8),
+            &destination,
+            &digest,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), contents);
+        assert!(!destination.with_extension("deb.part").exists());
+    }
+
+    #[test]
     fn windows_update_rejects_wrong_roots_traversal_and_unexpected_files() {
         let directory = TestDirectory::new("unsafe-update-archive");
         let root = "spotlit-0.2.0";
@@ -1392,11 +1509,22 @@ mod tests {
         ] {
             let archive = directory.0.join("update.zip");
             let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            zip.start_file(
+                format!("{root}/LICENSE"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(b"valid entry before failure").unwrap();
             zip.start_file(entry, zip::write::SimpleFileOptions::default())
                 .unwrap();
             zip.write_all(b"fixture").unwrap();
             zip.finish().unwrap();
-            assert!(extract_windows_package(&archive, root, &directory.0.join("staged")).is_err());
+            let staged = directory.0.join("staged");
+            assert!(extract_windows_package(&archive, root, &staged).is_err());
+            assert!(
+                !staged.exists(),
+                "failed extraction must remove partially written files"
+            );
         }
     }
 

@@ -9,7 +9,7 @@ mod favorite;
 mod fs_utils;
 mod library;
 #[cfg(target_os = "linux")]
-mod lock_screen_info;
+pub(crate) mod lock_screen_info;
 mod model;
 mod retention;
 mod scheduler;
@@ -20,8 +20,8 @@ mod thumbnail;
 #[cfg(target_os = "linux")]
 pub(crate) use config::write_json_file;
 pub use config::{
-    AppConfig, ConfigStore, LanguageMode, ThemeMode, UpdateProxy, UpdateProxyMode, WallpaperSource,
-    normalized_history_limit,
+    AppConfig, BingQuality, CaptionLanguage, ConfigStore, LanguageMode, ThemeMode, UpdateProxy,
+    UpdateProxyMode, WallpaperSource, normalized_history_limit,
 };
 pub use engine::SpotlitCore;
 pub use error::{Result, SpotlitError};

@@ -8,6 +8,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const MAX_INFO_BYTES = 16 * 1024;
 
@@ -68,6 +69,7 @@ export class WallpaperInfo {
 
         this._holder = new St.Widget({
             layout_manager: new Clutter.FixedLayout(),
+            clip_to_allocation: true,
             reactive: false,
             can_focus: false,
         });
@@ -184,14 +186,16 @@ export class WallpaperInfo {
         const scale = this._themeContext.scale_factor;
         const margin = 32 * scale;
         const gap = 16 * scale;
-        let width = Math.min(560 * scale, this._holder.width - margin * 2);
+        // The monitor constraint spans the primary monitor even while the hidden panel has no preferred size.
+        const monitor = Main.layoutManager.primaryMonitor;
+        const maxWidth = Math.min(560 * scale, (monitor?.width ?? 0) - margin * 2);
         this._fits = false;
-        if (!this._hasInfo || width < 160 * scale) {
+        if (!this._hasInfo || maxWidth < 160 * scale) {
             this._syncVisibility();
             return;
         }
 
-        const [originX, originY] = this._holder.get_transformed_position();
+        const {x: originX, y: originY} = monitor;
         const obstacles = [this._dialog._clock, this._dialog._notificationsBox]
             .filter(actor => actor.visible)
             .map(actor => {
@@ -199,8 +203,11 @@ export class WallpaperInfo {
                 const [w, h] = actor.get_transformed_size();
                 return {x: x - originX, y: y - originY, width: w, height: h};
             });
+        const labelWidths = this._panel.get_children().filter(label => label.visible)
+            .map(label => label.get_preferred_width(-1)[1]);
+        let width = Math.min(maxWidth, Math.ceil(Math.max(...labelWidths)));
         let height = this._panel.get_preferred_height(width)[1];
-        let y = this._holder.height - margin - height;
+        let y = monitor.height - margin - height;
         const overlaps = obstacle => obstacle.width > 0 && obstacle.height > 0 &&
             margin < obstacle.x + obstacle.width + gap && margin + width + gap > obstacle.x &&
             y < obstacle.y + obstacle.height + gap && y + height + gap > obstacle.y;
@@ -212,7 +219,7 @@ export class WallpaperInfo {
             if (spaceOnLeft >= 200 * scale) {
                 width = Math.min(width, spaceOnLeft);
                 height = this._panel.get_preferred_height(width)[1];
-                y = this._holder.height - margin - height;
+                y = monitor.height - margin - height;
             } else {
                 y = Math.min(y, obstacle.y - gap - height);
             }

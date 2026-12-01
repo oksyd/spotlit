@@ -16,7 +16,7 @@ fn gnome_extension_metadata_targets_shell_50_lock_screen_sessions()
     )?)?;
 
     assert_eq!(metadata["uuid"], EXTENSION_UUID);
-    assert_eq!(metadata["version"], 9);
+    assert_eq!(metadata["version"], 12);
     assert_eq!(metadata["spotlit-runtime-api"], 1);
     assert_eq!(metadata["url"], "https://github.com/oksyd/spotlit");
     assert_eq!(metadata["shell-version"], serde_json::json!(["50"]));

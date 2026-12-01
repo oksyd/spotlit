@@ -7,12 +7,13 @@ use std::{
 use crate::core::{
     AppConfig, AppliedWallpaper, LanguageMode, ThemeMode, Wallpaper, WallpaperSource,
 };
+use jiff::{Timestamp, tz::TimeZone};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     MainWindow, WallpaperItem, image_cache,
     platform::{
-        self, LockScreenBlurMode, LockScreenDisplayMode, LockScreenIntegration,
+        LockScreenBlurMode, LockScreenDisplayMode, LockScreenIntegration,
         LockScreenIntegrationState, SystemTheme,
     },
     worker::{SettingsSnapshot, Snapshot},
@@ -35,6 +36,7 @@ pub(crate) struct PreparedSnapshot {
 pub(crate) struct PreparedWallpaperItem {
     pub(crate) id: String,
     pub(crate) title: String,
+    pub(crate) caption: String,
     pub(crate) details: String,
     pub(crate) sync_timestamp: Option<String>,
     pub(crate) image_path: String,
@@ -152,25 +154,14 @@ pub(crate) fn apply_prepared_snapshot(app: &MainWindow, snapshot: &PreparedSnaps
         current.as_ref(),
     );
     set_current(app, current.as_ref());
-    let (applied_id, applied_title, applied_time) = match &snapshot.last_applied {
+    let (applied_id, applied_time) = match &snapshot.last_applied {
         Some(applied) => (
             applied.id.as_str().into(),
-            applied.title.clone().into(),
-            applied
-                .applied_at
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-                .into(),
+            format_timestamp(applied.applied_at, TimeZone::system()).into(),
         ),
-        None => (
-            SharedString::default(),
-            SharedString::default(),
-            SharedString::default(),
-        ),
+        None => (SharedString::default(), SharedString::default()),
     };
     app.set_last_applied_id(applied_id);
-    app.set_last_applied_title(applied_title);
     app.set_last_applied_time(applied_time);
 
     let mut items: Vec<_> = snapshot
@@ -331,11 +322,6 @@ fn apply_config(
         config.auto_sync_lock_screen,
         |value| app.set_auto_sync_enabled(value),
     );
-    set_shared_string_if_changed(
-        app.get_apply_target_text(),
-        crate::i18n::message(app, platform::wallpaper_apply_target_label()),
-        |value| app.set_apply_target_text(value),
-    );
     set_bool_if_changed(
         app.get_start_at_login_enabled(),
         config.start_at_login,
@@ -396,6 +382,8 @@ fn apply_config(
         integration.state != LockScreenIntegrationState::Unsupported,
         |value| app.set_gnome_integration_visible(value),
     );
+    app.set_caption_language(config.caption_language.code().into());
+    app.set_bing_quality(config.bing_quality.code().into());
     app.set_daily_bing_available(cfg!(target_os = "linux"));
     app.set_gnome_integration_update_available(integration.update_available);
     set_shared_string_if_changed(
@@ -543,6 +531,7 @@ fn update_model_rows(model: &ModelRc<WallpaperItem>, items: &[WallpaperItem]) ->
 fn same_wallpaper_item(current: &WallpaperItem, next: &WallpaperItem) -> bool {
     current.id == next.id
         && current.title == next.title
+        && current.caption == next.caption
         && current.details == next.details
         && current.image_path == next.image_path
         && current.info_url == next.info_url
@@ -692,6 +681,11 @@ fn clear_model_thumbnails(model: &ModelRc<WallpaperItem>) {
 }
 
 fn set_current(app: &MainWindow, current: Option<&WallpaperItem>) {
+    set_shared_string_if_changed(
+        app.get_current_caption(),
+        current.map(|item| item.caption.clone()).unwrap_or_default(),
+        |value| app.set_current_caption(value),
+    );
     let Some(current) = current else {
         set_bool_if_changed(app.get_has_current(), false, |value| {
             app.set_has_current(value);
@@ -802,10 +796,11 @@ fn prepare_wallpaper_item(wallpaper: &Wallpaper) -> PreparedWallpaperItem {
         .unwrap_or_default();
     let id = wallpaper.id.to_string();
 
-    let (details, sync_timestamp) = wallpaper_details(wallpaper);
+    let (caption, details, sync_timestamp) = wallpaper_details(wallpaper, TimeZone::system());
     PreparedWallpaperItem {
         id,
         title: ui_wallpaper_title(wallpaper),
+        caption,
         details,
         sync_timestamp,
         image_path: wallpaper.best_image_path().to_string_lossy().into_owned(),
@@ -833,6 +828,7 @@ fn to_wallpaper_item(app: &MainWindow, wallpaper: &PreparedWallpaperItem) -> Wal
     WallpaperItem {
         id: wallpaper.id.as_str().into(),
         title: wallpaper.title.as_str().into(),
+        caption: wallpaper.caption.as_str().into(),
         details: details.into(),
         image_path: wallpaper.image_path.as_str().into(),
         info_url: wallpaper.info_url.as_str().into(),
@@ -882,7 +878,17 @@ fn should_keep_preview(
     current_size.width >= next_size.width && current_size.height >= next_size.height
 }
 
-fn wallpaper_details(wallpaper: &Wallpaper) -> (String, Option<String>) {
+fn format_timestamp(timestamp: Timestamp, time_zone: TimeZone) -> String {
+    timestamp
+        .to_zoned_datetime(time_zone)
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+fn wallpaper_details(
+    wallpaper: &Wallpaper,
+    time_zone: TimeZone,
+) -> (String, String, Option<String>) {
     let mut parts = Vec::new();
     let title = ui_wallpaper_title(wallpaper);
 
@@ -892,18 +898,28 @@ fn wallpaper_details(wallpaper: &Wallpaper) -> (String, Option<String>) {
         parts.push(caption.to_string());
     }
 
-    if let Some(copyright) = english_visible_text(wallpaper.spotlight.copyright.as_deref()) {
+    if let Some(copyright) = english_visible_text(wallpaper.spotlight.copyright.as_deref())
+        && !copyright.eq_ignore_ascii_case(&title)
+        && !parts
+            .iter()
+            .any(|part| copyright.eq_ignore_ascii_case(part))
+    {
         parts.push(copyright.to_string());
     }
 
-    parts.push(format!("{} x {}", wallpaper.width, wallpaper.height));
-    parts.push(wallpaper.seen_at().format("%Y-%m-%d %H:%M").to_string());
+    let caption = parts.join(" · ");
+    let details = format!(
+        "{} x {} | {}",
+        wallpaper.width,
+        wallpaper.height,
+        format_timestamp(wallpaper.seen_at(), time_zone.clone())
+    );
 
     let sync_timestamp = wallpaper
         .last_synced_at
-        .map(|timestamp| timestamp.format("%Y-%m-%d %H:%M").to_string());
+        .map(|timestamp| format_timestamp(timestamp, time_zone));
 
-    (parts.join(" | "), sync_timestamp)
+    (caption, details, sync_timestamp)
 }
 
 fn ui_wallpaper_title(wallpaper: &Wallpaper) -> String {
@@ -1086,6 +1102,8 @@ fn prepared_snapshot_signature(
 
 fn hash_config(config: &AppConfig, hasher: &mut DefaultHasher) {
     config.auto_sync_lock_screen.hash(hasher);
+    config.caption_language.hash(hasher);
+    config.bing_quality.hash(hasher);
     hash_wallpaper_source(config.wallpaper_source, hasher);
     config.sync_interval_minutes.hash(hasher);
     hash_theme_mode(config.theme, hasher);
@@ -1138,13 +1156,14 @@ fn hash_system_theme(theme: SystemTheme, hasher: &mut DefaultHasher) {
 mod tests {
     use crate::core::{SpotlightMetadata, Wallpaper, WallpaperId};
     use crate::platform::{LockScreenDisplayMode, LockScreenIntegrationState};
-    use chrono::Utc;
+    use jiff::{Timestamp, tz::TimeZone};
     use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
     use super::{
-        WallpaperItem, apply_favorite_model_update, display_preview_source_path,
+        WallpaperItem, apply_favorite_model_update, display_preview_source_path, format_timestamp,
         lock_screen_display_label, lock_screen_integration_label, prepare_wallpaper_item,
         preserve_loaded_thumbnails_from_model, same_wallpaper_item, should_keep_preview,
+        wallpaper_details,
     };
 
     #[test]
@@ -1169,6 +1188,80 @@ mod tests {
             lock_screen_display_label(LockScreenDisplayMode::Always),
             "Always"
         );
+    }
+
+    #[test]
+    fn timestamp_display_uses_the_requested_time_zone() {
+        let timestamp: Timestamp = "2026-12-01T23:30:00Z".parse().unwrap();
+
+        for (zone, expected) in [
+            ("UTC", "2026-12-01 23:30"),
+            ("Asia/Shanghai", "2026-12-02 07:30"),
+            ("America/New_York", "2026-12-01 18:30"),
+        ] {
+            assert_eq!(
+                format_timestamp(timestamp, TimeZone::get(zone).unwrap()),
+                expected,
+                "{zone}"
+            );
+        }
+    }
+
+    #[test]
+    fn timestamp_display_observes_daylight_saving_transitions() {
+        let time_zone = TimeZone::get("Europe/Berlin").unwrap();
+
+        for (utc, expected) in [
+            ("2026-03-29T00:59:00Z", "2026-03-29 01:59"),
+            ("2026-03-29T01:00:00Z", "2026-03-29 03:00"),
+            ("2026-10-25T00:59:00Z", "2026-10-25 02:59"),
+            ("2026-10-25T01:00:00Z", "2026-10-25 02:00"),
+        ] {
+            assert_eq!(
+                format_timestamp(utc.parse().unwrap(), time_zone.clone()),
+                expected,
+                "{utc}"
+            );
+        }
+    }
+
+    #[test]
+    fn wallpaper_details_use_one_time_zone_without_changing_metadata() {
+        let wallpaper = Wallpaper {
+            id: WallpaperId::new("id"),
+            source_path: "source.jpg".into(),
+            cached_path: "cached.jpg".into(),
+            thumbnail_path: None,
+            favorite_path: None,
+            spotlight: SpotlightMetadata {
+                title: Some("Original wallpaper title".to_string()),
+                caption: Some("Original wallpaper caption".to_string()),
+                ..SpotlightMetadata::default()
+            },
+            width: 1920,
+            height: 1080,
+            sha256: "sha256".to_string(),
+            bing_captions: Default::default(),
+            discovered_at: "2026-12-01T00:00:00Z".parse().unwrap(),
+            last_seen_at: Some("2026-12-01T23:30:00Z".parse().unwrap()),
+            favorited_at: None,
+            last_synced_at: Some("2026-12-02T00:30:00Z".parse().unwrap()),
+        };
+        let zone = TimeZone::get("Asia/Shanghai").unwrap();
+        let (caption, details, synced) = wallpaper_details(&wallpaper, zone.clone());
+        assert_eq!(caption, "Original wallpaper caption");
+        assert_eq!(details, "1920 x 1080 | 2026-12-02 07:30");
+        assert_eq!(synced.as_deref(), Some("2026-12-02 08:30"));
+        assert_eq!(wallpaper.display_title(), "Original wallpaper title");
+
+        let legacy = Wallpaper {
+            last_seen_at: None,
+            last_synced_at: None,
+            ..wallpaper
+        };
+        let (_, details, synced) = wallpaper_details(&legacy, zone);
+        assert!(details.ends_with("2026-12-01 08:00"));
+        assert!(synced.is_none());
     }
 
     #[test]
@@ -1220,7 +1313,8 @@ mod tests {
             width: 1920,
             height: 1080,
             sha256: "sha256".to_string(),
-            discovered_at: Utc::now(),
+            bing_captions: Default::default(),
+            discovered_at: Timestamp::now(),
             last_seen_at: None,
             favorited_at: None,
             last_synced_at: None,
@@ -1378,6 +1472,7 @@ mod tests {
         WallpaperItem {
             id: "id".into(),
             title: "Title".into(),
+            caption: "".into(),
             details: "Details".into(),
             image_path: image_path.into(),
             info_url: "".into(),

@@ -261,6 +261,21 @@ impl Worker {
                 |config| config.sync_interval_minutes = minutes.clamp(1, 1440),
                 "Sync interval saved",
             ),
+            Command::SetCaptionLanguage(language) => self.with_core(|core| {
+                let mut config = core.config().clone();
+                config.caption_language = language;
+                core.update_config(config).map_err(WorkerError::operation)?;
+                #[cfg(target_os = "linux")]
+                self.refresh_captions(core)
+                    .map_err(WorkerError::operation)?;
+                Ok(WorkerEvent::ConfigUpdated(
+                    "Settings saved".into(),
+                    self.settings_snapshot(core),
+                ))
+            }),
+            Command::SetBingQuality(quality) => {
+                self.update_config(|config| config.bing_quality = quality, "Settings saved")
+            }
             Command::SetTheme(theme) => {
                 let theme = parse_theme_mode(&theme)?;
                 self.update_config(|config| config.theme = theme, "Theme setting saved")
@@ -517,7 +532,8 @@ impl Worker {
             let report = core
                 .scan_spotlight_wallpapers_deferred_thumbnails()
                 .map_err(WorkerError::operation)?;
-            let desktop_spotlight_creatives = self.desktop_spotlight_creatives();
+            let desktop_spotlight_creatives =
+                self.desktop_spotlight_creatives(core.config().bing_quality);
 
             self.import_desktop_spotlight_creatives(core, &desktop_spotlight_creatives);
 
@@ -705,7 +721,7 @@ impl Worker {
     fn prepare_immediate_auto_sync(&self, core: &mut SpotlitCore) -> WorkerResult<PreparedSync> {
         match core.config().wallpaper_source {
             WallpaperSource::DailyBing => {
-                let creatives = self.desktop_spotlight_creatives();
+                let creatives = self.desktop_spotlight_creatives(core.config().bing_quality);
                 self.import_desktop_spotlight_creatives(core, &creatives);
                 let wallpaper = core.daily_wallpaper().ok_or_else(|| {
                     WorkerError::message("no daily Bing wallpaper is available yet")
@@ -726,7 +742,8 @@ impl Worker {
     }
 
     fn prepare_current_desktop_sync(&self, core: &mut SpotlitCore) -> WorkerResult<PreparedSync> {
-        let desktop_spotlight_creatives = self.desktop_spotlight_creatives();
+        let desktop_spotlight_creatives =
+            self.desktop_spotlight_creatives(core.config().bing_quality);
         self.import_desktop_spotlight_creatives(core, &desktop_spotlight_creatives);
         let (_, imported_current) =
             self.import_current_desktop_wallpaper(core, &desktop_spotlight_creatives)?;
@@ -757,9 +774,8 @@ impl Worker {
                 .metadata()
                 .ok()
                 .and_then(|metadata| metadata.modified().ok())
-                .is_some_and(|modified| {
-                    chrono::DateTime::<chrono::Utc>::from(modified) <= applied.applied_at
-                })
+                .and_then(|modified| jiff::Timestamp::try_from(modified).ok())
+                .is_some_and(|modified| modified <= applied.applied_at)
         {
             return Ok(AutoSyncOutcome::Idle);
         }
@@ -847,18 +863,26 @@ impl Worker {
         path: &Path,
         desktop_spotlight_creatives: &[DesktopSpotlightCreative],
     ) -> WorkerResult<Option<Wallpaper>> {
-        let wallpaper = core
-            .import_wallpaper_file_deferred_thumbnail(path)
-            .map_err(WorkerError::operation)?;
-
-        match wallpaper {
-            Some(wallpaper) => Ok(Some(self.attach_desktop_spotlight_metadata(
-                core,
-                wallpaper,
-                path,
-                desktop_spotlight_creatives,
-            )?)),
-            None => Ok(None),
+        let metadata = metadata_for_desktop_spotlight_path(path, desktop_spotlight_creatives)
+            .or_else(|| {
+                self.platform
+                    .current_desktop_spotlight_metadata()
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "failed to read current desktop spotlight metadata");
+                        None
+                    })
+            });
+        let Some(wallpaper) = core
+            .discover_wallpaper_file(path, metadata.as_ref())
+            .map_err(WorkerError::operation)?
+        else {
+            return Ok(None);
+        };
+        match metadata {
+            Some(metadata) => self
+                .backfill_wallpaper_spotlight_metadata(core, wallpaper, metadata)
+                .map(Some),
+            None => Ok(Some(wallpaper)),
         }
     }
 
@@ -877,19 +901,20 @@ impl Worker {
                 continue;
             }
 
-            let wallpaper =
-                match core.import_wallpaper_file_deferred_thumbnail(&creative.landscape_path) {
-                    Ok(Some(wallpaper)) => wallpaper,
-                    Ok(None) => continue,
-                    Err(error) => {
-                        tracing::warn!(
-                            path = %creative.landscape_path.display(),
-                            error = %error,
-                            "failed to import desktop Spotlight creative image"
-                        );
-                        continue;
-                    }
-                };
+            let wallpaper = match core
+                .discover_wallpaper_file(&creative.landscape_path, Some(&creative.metadata))
+            {
+                Ok(Some(wallpaper)) => wallpaper,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        path = %creative.landscape_path.display(),
+                        error = %error,
+                        "failed to import desktop Spotlight creative image"
+                    );
+                    continue;
+                }
+            };
 
             let id = wallpaper.id.clone();
             if let Err(error) = self.backfill_wallpaper_spotlight_metadata(
@@ -912,6 +937,10 @@ impl Worker {
             imported += 1;
         }
 
+        #[cfg(target_os = "linux")]
+        if let Err(error) = self.refresh_captions(core) {
+            tracing::warn!(%error, "could not refresh lock screen captions");
+        }
         if imported > 0 {
             tracing::info!(imported, "desktop Spotlight creative batch imported");
         }
@@ -919,8 +948,21 @@ impl Worker {
         imported
     }
 
-    fn desktop_spotlight_creatives(&self) -> Vec<DesktopSpotlightCreative> {
-        match self.platform.desktop_spotlight_creatives() {
+    #[cfg(target_os = "linux")]
+    fn refresh_captions(&self, core: &mut SpotlitCore) -> crate::core::Result<()> {
+        let captions = self.platform.localized_bing_captions(core.config().caption_language)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "localized Bing captions unavailable; keeping cached or original text");
+                Default::default()
+            });
+        core.refresh_lock_screen_captions(&captions)
+    }
+
+    fn desktop_spotlight_creatives(
+        &self,
+        quality: crate::core::BingQuality,
+    ) -> Vec<DesktopSpotlightCreative> {
+        match self.platform.desktop_spotlight_creatives(quality) {
             Ok(creatives) => creatives,
             Err(error) => {
                 tracing::warn!(
@@ -930,42 +972,6 @@ impl Worker {
                 Vec::new()
             }
         }
-    }
-
-    fn attach_desktop_spotlight_metadata(
-        &self,
-        core: &mut SpotlitCore,
-        wallpaper: Wallpaper,
-        source_path: &Path,
-        desktop_spotlight_creatives: &[DesktopSpotlightCreative],
-    ) -> WorkerResult<Wallpaper> {
-        if let Some(metadata) =
-            metadata_for_desktop_spotlight_path(source_path, desktop_spotlight_creatives)
-        {
-            return self.backfill_wallpaper_spotlight_metadata(core, wallpaper, metadata);
-        }
-
-        self.attach_current_desktop_spotlight_metadata(core, wallpaper)
-    }
-
-    fn attach_current_desktop_spotlight_metadata(
-        &self,
-        core: &mut SpotlitCore,
-        wallpaper: Wallpaper,
-    ) -> WorkerResult<Wallpaper> {
-        let metadata = match self.platform.current_desktop_spotlight_metadata() {
-            Ok(Some(metadata)) => metadata,
-            Ok(None) => return Ok(wallpaper),
-            Err(error) => {
-                tracing::warn!(
-                    error = %error,
-                    "failed to read current desktop spotlight metadata"
-                );
-                return Ok(wallpaper);
-            }
-        };
-
-        self.backfill_wallpaper_spotlight_metadata(core, wallpaper, metadata)
     }
 
     fn backfill_wallpaper_spotlight_metadata(

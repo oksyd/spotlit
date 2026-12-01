@@ -4,13 +4,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::core::{
     AppConfig, AppPaths, AppliedWallpaper, ConfigStore, FavoriteUpdate, LibraryMaintenanceReport,
     Result, ScanReport, SpotlightMetadata, SpotlightScanner, SpotlitError, SyncReport, Wallpaper,
     WallpaperId, WallpaperLibrary, WallpaperSource, ensure_thumbnail,
-    fs_utils::remove_file_if_exists, thumbnail::thumbnail_path_for_image,
+    fs_utils::remove_file_if_exists, spotlight::ScannedWallpaper,
+    thumbnail::thumbnail_path_for_image,
 };
 
 const LOCK_SCREEN_STAGING_RETAINED_FILES: usize = 4;
@@ -56,9 +57,8 @@ impl SpotlitCore {
     }
 
     pub fn scan_spotlight_wallpapers(&mut self) -> Result<ScanReport> {
-        let scanner = SpotlightScanner::new(self.sources.clone());
-        let scanned =
-            scanner.scan_into_cache(&self.paths.wallpaper_dir, &self.paths.thumbnail_dir)?;
+        let scanned = SpotlightScanner::new(&self.sources, &self.library.discovery_filter(None))
+            .scan_into_cache(&self.paths.wallpaper_dir, &self.paths.thumbnail_dir)?;
         let report = self.library.upsert_many(scanned)?;
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
@@ -66,11 +66,11 @@ impl SpotlitCore {
     }
 
     pub fn scan_spotlight_wallpapers_deferred_thumbnails(&mut self) -> Result<ScanReport> {
-        let scanner = SpotlightScanner::new(self.sources.clone());
-        let scanned = scanner.scan_into_cache_deferred_thumbnails(
-            &self.paths.wallpaper_dir,
-            &self.paths.thumbnail_dir,
-        )?;
+        let scanned = SpotlightScanner::new(&self.sources, &self.library.discovery_filter(None))
+            .scan_into_cache_deferred_thumbnails(
+                &self.paths.wallpaper_dir,
+                &self.paths.thumbnail_dir,
+            )?;
         let report = self.library.upsert_many(scanned)?;
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
@@ -153,10 +153,7 @@ impl SpotlitCore {
         }
     }
 
-    pub fn latest_wallpaper_rotation_sync_at(
-        &self,
-        source: WallpaperSource,
-    ) -> Option<DateTime<Utc>> {
+    pub fn latest_wallpaper_rotation_sync_at(&self, source: WallpaperSource) -> Option<Timestamp> {
         match source {
             WallpaperSource::DailyBing => self
                 .daily_wallpaper()
@@ -235,39 +232,48 @@ impl SpotlitCore {
     }
 
     pub fn import_wallpaper_file(&mut self, path: &Path) -> Result<Option<Wallpaper>> {
-        let scanner = SpotlightScanner::new(Vec::new());
-        let Some(scanned) = scanner.scan_file_into_cache(
+        let scanned = SpotlightScanner::new(&[], &|_| true).scan_file_into_cache(
             path,
             &self.paths.wallpaper_dir,
             &self.paths.thumbnail_dir,
-        )?
-        else {
-            return Ok(None);
-        };
-
-        let id = scanned.id.clone();
-        self.library.upsert_many(vec![scanned])?;
-        self.enforce_history_limit_in_place()?;
-        self.library.save()?;
-        Ok(self.library.get(&id))
+        )?;
+        self.finish_import(scanned)
     }
 
     pub fn import_wallpaper_file_deferred_thumbnail(
         &mut self,
         path: &Path,
     ) -> Result<Option<Wallpaper>> {
-        let scanner = SpotlightScanner::new(Vec::new());
-        let Some(scanned) = scanner.scan_file_into_cache_deferred_thumbnail(
-            path,
-            &self.paths.wallpaper_dir,
-            &self.paths.thumbnail_dir,
-        )?
-        else {
+        let scanned = SpotlightScanner::new(&[], &|_| true)
+            .scan_file_into_cache_deferred_thumbnail(
+                path,
+                &self.paths.wallpaper_dir,
+                &self.paths.thumbnail_dir,
+            )?;
+        self.finish_import(scanned)
+    }
+
+    pub fn discover_wallpaper_file(
+        &mut self,
+        path: &Path,
+        metadata: Option<&SpotlightMetadata>,
+    ) -> Result<Option<Wallpaper>> {
+        let scanned = SpotlightScanner::new(&[], &self.library.discovery_filter(metadata))
+            .scan_file_into_cache_deferred_thumbnail(
+                path,
+                &self.paths.wallpaper_dir,
+                &self.paths.thumbnail_dir,
+            )?;
+        self.finish_import(scanned)
+    }
+
+    fn finish_import(&mut self, scanned: Option<ScannedWallpaper>) -> Result<Option<Wallpaper>> {
+        let Some(scanned) = scanned else {
             return Ok(None);
         };
-
         let id = scanned.id.clone();
         self.library.upsert_many(vec![scanned])?;
+        self.library.allow_import(&id);
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
         Ok(self.library.get(&id))
@@ -301,7 +307,7 @@ impl SpotlitCore {
 
     pub fn wallpaper_for_sync(&mut self, preferred_source: Option<&Path>) -> Result<Wallpaper> {
         if let Some(path) = preferred_source
-            && let Some(wallpaper) = self.import_wallpaper_file_deferred_thumbnail(path)?
+            && let Some(wallpaper) = self.discover_wallpaper_file(path, None)?
         {
             return Ok(wallpaper);
         }
@@ -316,6 +322,59 @@ impl SpotlitCore {
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn refresh_lock_screen_captions(
+        &mut self,
+        captions: &std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        let language = self.config.caption_language;
+        let mut changed = false;
+        for wallpaper in self.library.wallpapers_mut() {
+            if let Some((slug, _)) = wallpaper
+                .spotlight
+                .content_id
+                .as_deref()
+                .and_then(super::lock_screen_info::bing_identity)
+                && let Some(text) = captions.get(slug)
+                && wallpaper.bing_captions.get(language.code()) != Some(text)
+            {
+                wallpaper
+                    .bing_captions
+                    .insert(language.code().to_owned(), text.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.library.save()?;
+        }
+        // Only update Spotlit's retained sidecars; never reapply the image or write GNOME settings.
+        let dir = &self.paths.lock_screen_dir;
+        for entry in fs::read_dir(dir).map_err(|e| SpotlitError::io(dir, e))? {
+            let path = entry.map_err(|e| SpotlitError::io(dir, e))?.path();
+            if super::lock_screen_info::image_for_info(&path).is_some() || !path.is_file() {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.rsplit('-').nth(2))
+            else {
+                continue;
+            };
+            if let Some(wallpaper) = self.library.get(&WallpaperId::new(id))
+                && wallpaper
+                    .spotlight
+                    .content_id
+                    .as_deref()
+                    .and_then(super::lock_screen_info::bing_identity)
+                    .is_some()
+            {
+                super::lock_screen_info::write_info(&path, &wallpaper, language)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn prepare_lock_screen_image(&self, wallpaper: &Wallpaper) -> Result<PathBuf> {
         fs::create_dir_all(&self.paths.lock_screen_dir)
             .map_err(|source| SpotlitError::io(&self.paths.lock_screen_dir, source))?;
@@ -326,7 +385,11 @@ impl SpotlitCore {
             .map_err(|source| SpotlitError::io(&staged_path, source))?;
 
         #[cfg(target_os = "linux")]
-        if let Err(error) = super::lock_screen_info::write_info(&staged_path, wallpaper) {
+        if let Err(error) = super::lock_screen_info::write_info(
+            &staged_path,
+            wallpaper,
+            self.config.caption_language,
+        ) {
             let _ = remove_file_if_exists(&staged_path);
             return Err(error);
         }

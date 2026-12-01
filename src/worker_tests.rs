@@ -615,6 +615,11 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
     let older_path = fixture._root.join("older.png");
     write_test_wallpaper_variant(&daily_path, 31)?;
     write_test_wallpaper_variant(&older_path, 32)?;
+    let quality = crate::core::BingQuality::Uhd;
+    assert!(
+        matches!(fixture.worker.handle(Command::SetBingQuality(quality)),
+        WorkerEvent::ConfigUpdated(_, settings) if settings.config.bing_quality == quality)
+    );
     fixture.platform.set_desktop_spotlight_creatives(vec![
         test_daily_creative(daily_path.clone(), true),
         test_daily_creative(older_path, false),
@@ -627,11 +632,16 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
     assert!(snapshot.last_applied.is_none());
     assert!(lock_screen.synced_paths()?.is_empty());
     let core = fixture.core.lock().expect("core lock");
+    assert_eq!(
+        fixture.platform.bing_quality.lock().unwrap().as_ref(),
+        Some(&quality)
+    );
     let daily = core.daily_wallpaper().expect("daily image is selected");
     assert_eq!(daily.source_path, daily_path);
     let paths = core.paths().clone();
     drop(core);
     let reopened = SpotlitCore::open(paths, Vec::new())?;
+    assert_eq!(reopened.config().bing_quality, quality);
     assert_eq!(
         reopened
             .daily_wallpaper()
@@ -979,6 +989,76 @@ fn scan_imports_current_desktop_spotlight_metadata()
         Some("DS_ArchwaySpitzkoppe")
     );
 
+    Ok(())
+}
+
+#[test]
+fn cleaned_archive_does_not_return_on_refresh_after_restart()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("clean-refresh");
+    let paths = AppPaths::new(root.join("data"));
+    let source = paths.data_dir.join("bing");
+    fs::create_dir_all(&source)?;
+    let creative = |name: &str, file: &str, is_current| DesktopSpotlightCreative {
+        landscape_path: source.join(file),
+        portrait_path: None,
+        metadata: SpotlightMetadata {
+            content_id: Some(format!("/th?id=OHR.{name}")),
+            ..Default::default()
+        },
+        is_current,
+    };
+    let old = creative("Old", "old.png", false);
+    let kept = creative("Kept", "current.png", true);
+    let variant = creative("Old", "old-uhd.png", false);
+    let new = creative("New", "new.png", true);
+    for (image, seed) in [(&old, 1), (&kept, 2)] {
+        write_test_wallpaper_variant(&image.landscape_path, seed)?;
+    }
+    let platform = Arc::new(FakePlatform::default());
+    let open = || -> crate::core::Result<_> {
+        #[cfg(target_os = "linux")]
+        let sources = crate::platform::wallpaper_source_dirs();
+        #[cfg(not(target_os = "linux"))]
+        let sources = Vec::new(); // Never scan the developer's Windows Spotlight folders.
+        let core = SpotlitCore::open(paths.clone(), sources)?;
+        Ok(Worker::new(
+            Arc::new(Mutex::new(core)),
+            Arc::new(NoopLockScreen),
+            platform.clone(),
+        ))
+    };
+    platform.set_desktop_spotlight_creatives(vec![old.clone(), kept.clone()])?;
+    let worker = open()?;
+    assert!(
+        matches!(worker.handle(Command::Scan), WorkerEvent::Snapshot(s) if s.wallpapers.len() == 2)
+    );
+    assert!(
+        matches!(worker.handle(Command::CleanCache), WorkerEvent::SettingsUpdated(_, s) if s.wallpapers.len() == 1)
+    );
+    drop(worker);
+    // The download cache can outlive both the library entry and the seven-day feed.
+    write_test_wallpaper_variant(&source.join("expired.png"), 5)?;
+    write_test_wallpaper_variant(&variant.landscape_path, 3)?;
+    write_test_wallpaper_variant(&new.landscape_path, 4)?;
+    platform.set_current_desktop_wallpaper(Some(old.landscape_path.clone()), None)?;
+    platform.set_desktop_spotlight_creatives(vec![old, variant, new.clone()])?;
+    let WorkerEvent::Snapshot(snapshot) = open()?.handle(Command::Scan) else {
+        panic!("expected refreshed library");
+    };
+    assert_eq!(
+        snapshot.wallpapers.len(),
+        2,
+        "only the retained and new photos belong in the library"
+    );
+    for expected in [kept, new] {
+        assert!(
+            snapshot
+                .wallpapers
+                .iter()
+                .any(|w| w.spotlight.content_id == expected.metadata.content_id)
+        );
+    }
     Ok(())
 }
 
@@ -1543,6 +1623,7 @@ impl LockScreenService for FailingLockScreen {
 
 struct FakePlatform {
     current_desktop_wallpaper: Mutex<Option<PathBuf>>,
+    bing_quality: Mutex<Option<crate::core::BingQuality>>,
     desktop_spotlight_creatives: Mutex<Vec<DesktopSpotlightCreative>>,
     current_spotlight_metadata: Mutex<Option<SpotlightMetadata>>,
     export_default_name: Mutex<Option<String>>,
@@ -1558,6 +1639,7 @@ impl Default for FakePlatform {
     fn default() -> Self {
         Self {
             current_desktop_wallpaper: Mutex::new(None),
+            bing_quality: Mutex::new(None),
             desktop_spotlight_creatives: Mutex::new(Vec::new()),
             current_spotlight_metadata: Mutex::new(None),
             export_default_name: Mutex::new(None),
@@ -1654,7 +1736,11 @@ impl PlatformServices for FakePlatform {
             .map_err(|_| SpotlitError::platform("fake desktop wallpaper lock poisoned"))
     }
 
-    fn desktop_spotlight_creatives(&self) -> Result<Vec<DesktopSpotlightCreative>> {
+    fn desktop_spotlight_creatives(
+        &self,
+        quality: crate::core::BingQuality,
+    ) -> Result<Vec<DesktopSpotlightCreative>> {
+        *self.bing_quality.lock().unwrap() = Some(quality);
         self.desktop_spotlight_creatives
             .lock()
             .map(|creatives| creatives.clone())

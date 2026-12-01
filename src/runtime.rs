@@ -55,7 +55,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> anyhow::Result<()> {
 
     let log_dir = paths.log_dir.clone();
     let tray_folders = TrayFolders::new(paths.data_dir.clone());
-    let sources = platform::wallpaper_source_dirs(&paths);
+    let sources = platform::wallpaper_source_dirs();
 
     let lock_screen = platform::wallpaper_target();
     let services = platform::platform_services(&paths);

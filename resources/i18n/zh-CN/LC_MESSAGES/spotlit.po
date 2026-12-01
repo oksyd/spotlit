@@ -7,6 +7,105 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+msgid "Clearing wallpaper history"
+msgstr "正在清理历史壁纸"
+
+msgid "Wallpaper history cleared"
+msgstr "历史壁纸已清理"
+
+msgid "Wallpaper history cleared: {} removed"
+msgstr "已清理 {} 张历史壁纸"
+
+msgid "Could not clear wallpaper history"
+msgstr "无法清理历史壁纸"
+
+msgid "Press Escape to cancel history cleanup."
+msgstr "按 Esc 取消清理历史壁纸。"
+
+msgid "Library & Storage"
+msgstr "图库与存储"
+
+msgid "Software Updates"
+msgstr "软件更新"
+
+msgid "Startup and background"
+msgstr "启动与后台"
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Release"
+msgstr "版本"
+
+msgid "Connection"
+msgstr "连接"
+
+msgid "Wallpaper history"
+msgstr "壁纸历史"
+
+msgid "Clear wallpaper history"
+msgstr "清理历史壁纸"
+
+msgid "Open folder"
+msgstr "打开目录"
+
+msgid "Cleanup"
+msgstr "历史清理"
+
+msgid "The current wallpaper and favorites are kept."
+msgstr "保留当前壁纸和收藏。"
+
+msgid "AUTOMATIC WALLPAPER"
+msgstr "自动更换"
+
+msgid "Wallpaper source"
+msgstr "壁纸来源"
+
+msgid "Automatically change lock screen wallpaper"
+msgstr "自动更换锁屏壁纸"
+
+msgid "Enabling this changes the wallpaper immediately."
+msgstr "开启后立即更换一次锁屏壁纸。"
+
+msgid "DOWNLOADS"
+msgstr "下载"
+
+msgid "Bing download quality"
+msgstr "必应下载画质"
+
+msgid "Keep screen on while locked"
+msgstr "锁屏保持亮屏"
+
+msgid "Wallpaper blur"
+msgstr "壁纸模糊"
+
+msgid "GENERAL"
+msgstr "常规"
+
+msgid "SOFTWARE UPDATES"
+msgstr "软件更新"
+
+msgid "Version status"
+msgstr "版本状态"
+
+msgid "Data"
+msgstr "数据"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Description language"
+msgstr "说明语言"
+
+msgid "Original"
+msgstr "原文"
+
+msgid "Bing quality"
+msgstr "必应画质"
+
+msgid "Match display"
+msgstr "匹配显示器"
+
 msgid "Daily Bing"
 msgstr "每日必应"
 
@@ -66,6 +165,9 @@ msgstr "最新"
 
 msgid "Apply to Lock Screen"
 msgstr "应用到锁屏"
+
+msgid "Select a wallpaper"
+msgstr "请选择壁纸"
 
 msgid "Added to favorites"
 msgstr "已添加到收藏"
@@ -340,11 +442,13 @@ msgstr "发现新版本 v{}"
 msgid "Up to date (v{})"
 msgstr "已是最新版本（v{}）"
 
-msgid "{} wallpapers"
-msgstr "{} 张壁纸"
+msgid "{n} wallpaper"
+msgid_plural "{n} wallpapers"
+msgstr[0] "{n} 张壁纸"
 
-msgid "{} favorites"
-msgstr "{} 个收藏"
+msgid "{n} favorite"
+msgid_plural "{n} favorites"
+msgstr[0] "{n} 个收藏"
 
 msgid "{} minutes"
 msgstr "{} 分钟"

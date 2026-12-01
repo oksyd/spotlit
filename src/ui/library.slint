@@ -292,7 +292,7 @@ export component WallpaperRow inherits Rectangle {
   private property <string> current-accessible-label: root.current ? " Current wallpaper." : "";
   private property <bool> row-removing: root.removing-wallpaper-id != "" && root.removing-wallpaper-id == root.item.id;
   private property <string> removing-accessible-label: root.row-removing ? " Removing." : "";
-  private property <string> accessible-details: root.item.details + root.favorite-accessible-label + root.current-accessible-label + root.removing-accessible-label;
+  private property <string> accessible-details: (root.item.caption != "" ? root.item.caption + ". " : "") + root.item.details + root.favorite-accessible-label + root.current-accessible-label + root.removing-accessible-label;
   private property <length> row-padding: 8px;
   private property <length> thumbnail-width: 88px;
   private property <length> thumbnail-height: 52px;
@@ -409,7 +409,7 @@ export component WallpaperRow inherits Rectangle {
     }
 
     BodyText {
-      text: root.item.details;
+      text: root.item.caption != "" ? root.item.caption : root.item.details;
       dark-theme: root.dark-theme;
       height: 18px;
     }

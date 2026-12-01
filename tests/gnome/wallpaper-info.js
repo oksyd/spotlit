@@ -1,5 +1,6 @@
 // Run with gnome-shell-test-tool --headless --extension <bundle> in a private D-Bus session.
 import Clutter from 'gi://Clutter';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -31,6 +32,14 @@ async function until(predicate, message) {
         await delay(100);
     }
     throw new Error(message);
+}
+
+async function readScreenPixels(x, y, width, height) {
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    await new Shell.Screenshot().screenshot_area(x, y, width, height, stream);
+    stream.close(null);
+    const png = Gio.MemoryInputStream.new_from_bytes(stream.steal_as_bytes());
+    return GdkPixbuf.Pixbuf.new_from_stream(png, null).read_pixel_bytes();
 }
 
 export async function run() {
@@ -103,6 +112,36 @@ export async function run() {
     };
     await capture('lock-screen-info');
 
+    const scene = GLib.getenv('SPOTLIT_TEST_SCENE') ?? '帝企鹅，毛德皇后地，南极洲';
+    const credit = GLib.getenv('SPOTLIT_TEST_CREDIT') ?? '© Stefan Christmann/Nature Picture Library';
+    writeInfo({...data, title: null, description: scene, credit});
+    info._reload();
+    await until(() => info._panel.visible && info._description.text === scene, 'localized scene did not appear');
+    assert(!info._title.visible && info._credit.visible && info._credit.text === credit,
+        'the clock page should show two lines with the original credit');
+    await until(() => info._panel.opacity === 255, 'caption animation did not finish');
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    const naturalWidth = Math.ceil(Math.max(
+        info._credit.get_preferred_width(-1)[1], info._description.get_preferred_width(-1)[1]));
+    assert(info._panel.width === naturalWidth && info._panel.width < 560 * scale,
+        'a short caption must fit its text, not reserve the maximum width');
+    await capture('lock-screen-localized-caption');
+    const [px, py] = info._panel.get_transformed_position().map(Math.floor);
+    const [pw, ph] = info._panel.get_transformed_size().map(Math.ceil);
+    const sample = () => readScreenPixels(px - 4, py - 4, pw + 8, ph + 8);
+    const labels = info._panel.get_children();
+    for (const label of labels)
+        label.opacity = 0;
+    const withoutGlyphs = await sample();
+    settings.set_boolean('show-wallpaper-info', false);
+    await until(() => !info._panel.visible, 'disabling captions must hide the panel');
+    assert(withoutGlyphs.equal(await sample()), 'the caption must not paint a backdrop behind the text');
+    for (const label of labels)
+        label.opacity = 255;
+    writeInfo(data);
+    settings.set_boolean('show-wallpaper-info', true);
+    await until(() => info._panel.visible && info._description.text === data.description, 'original information did not return');
+
     dialog._adjustment.value = 0.5;
     await delay();
     assert(info._panel.opacity > 0 && info._panel.opacity < 255, 'information must fade during unlocking');
@@ -174,7 +213,7 @@ export async function run() {
         const [px, py] = info._panel.get_position();
         assert(px >= 0 && py >= 0 && px + info._panel.width <= info._holder.width &&
             py + info._panel.height <= info._holder.height, 'scaled information must stay on screen');
-        assert(info._credit.y + info._credit.height < info._panel.height,
+        assert(info._credit.y + info._credit.height <= info._panel.height,
             'scaled credit must stay inside the panel');
     }
     await capture('lock-screen-info-scaled');

@@ -824,6 +824,8 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
         | Command::SetHistoryLimit(_)
         | Command::SetKeepRunningInBackground(_)
         | Command::SetLanguage(_)
+        | Command::SetCaptionLanguage(_)
+        | Command::SetBingQuality(_)
         | Command::SetWallpaperSource(_)
         | Command::SetStartAtLogin(_)
         | Command::SetSyncInterval(_)
@@ -890,6 +892,8 @@ fn command_belongs_to_settings_context(command: &Command) -> bool {
             | Command::SetLockScreenDisplayMode(_)
             | Command::SetLockScreenWallpaperInfo(_)
             | Command::SetLockScreenIntegrationEnabled(_)
+            | Command::SetCaptionLanguage(_)
+            | Command::SetBingQuality(_)
             | Command::SetWallpaperSource(_)
             | Command::SetStartAtLogin(_)
             | Command::SetSyncInterval(_)
@@ -1769,6 +1773,7 @@ mod tests {
             id: id.into(),
             title: "Title".into(),
             details: "Details".into(),
+            caption: "".into(),
             image_path: "image.jpg".into(),
             info_url: "".into(),
             preview_path: preview_path.into(),

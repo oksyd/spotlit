@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::core::{
     Result, SpotlitError,
@@ -91,7 +91,7 @@ impl WallpaperLibrary {
         let mut updated = 0;
 
         for item in scanned {
-            let now = Utc::now();
+            let now = Timestamp::now();
             if let Some(existing) = self.state.wallpapers.get_mut(&item.id) {
                 let preserve_named_cache =
                     existing.sha256 == item.sha256 && existing.cached_path.exists();
@@ -142,6 +142,7 @@ impl WallpaperLibrary {
                         width: item.width,
                         height: item.height,
                         sha256: item.sha256,
+                        bing_captions: Default::default(),
                         discovered_at: now,
                         last_seen_at: Some(now),
                         favorited_at: None,
@@ -181,11 +182,23 @@ impl WallpaperLibrary {
             .get_mut(id)
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))?;
 
-        if wallpaper.spotlight.merge_missing(metadata) {
-            return Ok(Some(wallpaper.clone()));
+        let updated = wallpaper.spotlight.merge_missing(metadata);
+        let selected = wallpaper.clone();
+        let mut filled_variant = false;
+        // HD and UHD have different file hashes but share Bing's archive ID.
+        if let Some(content_id) = selected.spotlight.content_id.as_deref()
+            && content_id.starts_with("/th?id=OHR.")
+            && let Some(line) = &selected.spotlight.copyright
+        {
+            for other in self.state.wallpapers.values_mut().filter(|other| {
+                other.spotlight.copyright.is_none()
+                    && other.spotlight.content_id.as_deref() == Some(content_id)
+            }) {
+                other.spotlight.copyright = Some(line.clone());
+                filled_variant = true;
+            }
         }
-
-        Ok(None)
+        Ok((updated || filled_variant).then_some(selected))
     }
 
     pub fn update_wallpaper_paths(
@@ -264,14 +277,15 @@ impl WallpaperLibrary {
 
         let mut removed = 0;
         for id in removable_ids {
-            let Some(wallpaper) = self.state.wallpapers.remove(&id) else {
+            let Some(wallpaper) = self.state.wallpapers.get(&id) else {
                 continue;
             };
 
             remove_file_if_exists(&wallpaper.cached_path)?;
-            if let Some(thumbnail_path) = wallpaper.thumbnail_path {
-                remove_file_if_exists(&thumbnail_path)?;
+            if let Some(thumbnail_path) = &wallpaper.thumbnail_path {
+                remove_file_if_exists(thumbnail_path)?;
             }
+            self.remove(&id);
             removed += 1;
         }
 
@@ -329,7 +343,7 @@ impl WallpaperLibrary {
             .cloned()
     }
 
-    pub fn latest_rotation_sync_at(&self, favorites_only: bool) -> Option<DateTime<Utc>> {
+    pub fn latest_rotation_sync_at(&self, favorites_only: bool) -> Option<Timestamp> {
         self.state
             .wallpapers
             .values()
@@ -362,7 +376,31 @@ impl WallpaperLibrary {
     }
 
     pub fn remove(&mut self, id: &WallpaperId) -> Option<Wallpaper> {
-        self.state.wallpapers.remove(id)
+        let removed = self.state.wallpapers.remove(id)?;
+        self.state
+            .dismissed
+            .insert(id.clone(), provider_key(&removed.spotlight));
+        Some(removed)
+    }
+
+    pub fn discovery_filter(
+        &self,
+        metadata: Option<&SpotlightMetadata>,
+    ) -> impl Fn(&WallpaperId) -> bool {
+        let dismissed_source = metadata.and_then(provider_key).is_some_and(|key| {
+            self.state
+                .dismissed
+                .values()
+                .any(|value| value.as_ref() == Some(&key))
+        });
+        move |id| {
+            self.state.wallpapers.contains_key(id)
+                || (!dismissed_source && !self.state.dismissed.contains_key(id))
+        }
+    }
+
+    pub fn allow_import(&mut self, id: &WallpaperId) {
+        self.state.dismissed.remove(id);
     }
 
     pub fn wallpapers_mut(&mut self) -> impl Iterator<Item = &mut Wallpaper> {
@@ -381,7 +419,7 @@ impl WallpaperLibrary {
             .get_mut(id)
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))?;
 
-        wallpaper.favorited_at = favorite.then(chrono::Utc::now);
+        wallpaper.favorited_at = favorite.then(Timestamp::now);
         wallpaper.favorite_path = favorite.then_some(favorite_path).flatten();
 
         Ok(crate::core::FavoriteUpdate {
@@ -397,7 +435,7 @@ impl WallpaperLibrary {
             .get_mut(id)
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))?;
 
-        let synced_at = Utc::now();
+        let synced_at = Timestamp::now();
         wallpaper.last_synced_at = Some(synced_at);
         self.state.last_applied = Some(AppliedWallpaper {
             id: id.clone(),
@@ -411,6 +449,19 @@ impl WallpaperLibrary {
             synced_at,
         })
     }
+}
+
+fn provider_key(metadata: &SpotlightMetadata) -> Option<String> {
+    metadata
+        .content_id
+        .as_ref()
+        .map(|id| format!("content:{id}"))
+        .or_else(|| {
+            metadata
+                .spotlight_id
+                .as_ref()
+                .map(|id| format!("spotlight:{id}"))
+        })
 }
 
 fn remove_distinct_file_if_exists(path: &Path, retained_path: &Path) -> Result<()> {

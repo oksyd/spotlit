@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::core::{Result, SpotlitError};
@@ -88,11 +88,13 @@ pub struct Wallpaper {
     pub width: u32,
     pub height: u32,
     pub sha256: String,
-    pub discovered_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bing_captions: BTreeMap<String, String>,
+    pub discovered_at: Timestamp,
     #[serde(default)]
-    pub last_seen_at: Option<DateTime<Utc>>,
-    pub favorited_at: Option<DateTime<Utc>>,
-    pub last_synced_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<Timestamp>,
+    pub favorited_at: Option<Timestamp>,
+    pub last_synced_at: Option<Timestamp>,
 }
 
 impl Wallpaper {
@@ -110,7 +112,7 @@ impl Wallpaper {
         self.favorited_at.is_some()
     }
 
-    pub fn seen_at(&self) -> DateTime<Utc> {
+    pub fn seen_at(&self) -> Timestamp {
         self.last_seen_at.unwrap_or(self.discovered_at)
     }
 
@@ -197,6 +199,9 @@ pub struct DesktopSpotlightCreative {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LibraryState {
     pub wallpapers: BTreeMap<WallpaperId, Wallpaper>,
+    // Content hashes cover local sources; provider IDs also match HD/UHD variants.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dismissed: BTreeMap<WallpaperId, Option<String>>,
     #[serde(default)]
     pub daily_wallpaper_id: Option<WallpaperId>,
     #[serde(default)]
@@ -207,7 +212,7 @@ pub struct LibraryState {
 pub struct AppliedWallpaper {
     pub id: WallpaperId,
     pub title: String,
-    pub applied_at: DateTime<Utc>,
+    pub applied_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]

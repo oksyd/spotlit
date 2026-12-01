@@ -2,7 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/oksyd/spotlit/ci.yml?branch=main&event=push&label=CI)](https://github.com/oksyd/spotlit/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/oksyd/spotlit?display_name=tag&sort=semver&label=release)](https://github.com/oksyd/spotlit/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-1.99%2B-000000?logo=rust&logoColor=white)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1%2B-000000?logo=rust&logoColor=white)](Cargo.toml)
 [![Platforms](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Ubuntu%2026.04-0078D4)](#install)
 
 Spotlit collects Windows Spotlight wallpapers on Windows 11 and Bing wallpapers on GNOME-based Linux desktops.

@@ -27,10 +27,6 @@ pub fn app_paths() -> Result<AppPaths> {
     ))
 }
 
-pub fn wallpaper_source_dirs(paths: &AppPaths) -> Vec<PathBuf> {
-    vec![super::bing_wallpaper_dir(paths)]
-}
-
 fn env_path(name: &str) -> Option<PathBuf> {
     let path = env::var_os(name).map(PathBuf::from)?;
     (!path.as_os_str().is_empty()).then_some(path)

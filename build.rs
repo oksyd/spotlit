@@ -46,6 +46,7 @@ fn compile_ui() -> BuildResult<()> {
         .stack_size(UI_COMPILER_THREAD_STACK_SIZE)
         .spawn(|| {
             let config = slint_build::CompilerConfiguration::new()
+                .with_edition((1, 19))
                 .with_bundled_translations("resources/i18n")
                 .with_default_translation_context(slint_build::DefaultTranslationContext::None);
             slint_build::compile_with_config("src/ui/app-window.slint", config)

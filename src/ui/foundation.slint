@@ -31,6 +31,13 @@ export component LabelText inherits Text {
   overflow: elide;
 }
 
+export component Rule inherits Rectangle {
+  in property <bool> dark-theme: false;
+
+  height: 1px;
+  background: SpotlitTheme.border_subtle(root.dark-theme);
+}
+
 export component SettingsSectionLabel inherits LabelText {
   height: 14px;
 }
@@ -39,21 +46,27 @@ export component SettingsSection inherits VerticalLayout {
   in property <string> title;
   in property <bool> dark-theme: false;
 
-  spacing: 9px;
+  spacing: 7px;
 
-  SettingsSectionLabel {
-    text: root.title;
-    dark-theme: root.dark-theme;
+  HorizontalLayout {
+    height: 16px;
+    spacing: 10px;
+    SettingsSectionLabel {
+      text: root.title;
+      dark-theme: root.dark-theme;
+      horizontal-stretch: 0;
+    }
+    Rectangle {
+      horizontal-stretch: 1;
+      Rule {
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        dark-theme: root.dark-theme;
+      }
+    }
   }
 
   @children
-}
-
-export component Rule inherits Rectangle {
-  in property <bool> dark-theme: false;
-
-  height: 1px;
-  background: SpotlitTheme.border_subtle(root.dark-theme);
 }
 
 export component ActionSeparator inherits Rectangle {
@@ -109,6 +122,7 @@ export component ActionFocus inherits FocusScope {
 }
 
 export component Button inherits Rectangle {
+  in property <image> icon;
   in property <string> text;
   in property <string> assistive-label: root.text;
   in property <string> assistive-description: "";
@@ -174,9 +188,19 @@ export component Button inherits Rectangle {
           ? SpotlitTheme.surface_pressed(root.dark-theme)
           : (touch.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.surface_subtle(root.dark-theme)));
 
-  Text {
+  if root.icon.width > 0: Image {
     x: root.text-padding;
-    width: root.width - root.text-padding * 2;
+    y: (root.height - self.height) / 2;
+    width: 16px;
+    height: 16px;
+    source: root.icon;
+    colorize: root.enabled ? SpotlitTheme.text_secondary(root.dark-theme) : SpotlitTheme.text_disabled(root.dark-theme);
+    accessible-role: none;
+  }
+
+  Text {
+    x: root.text-padding + (root.icon.width > 0 ? 20px : 0px);
+    width: root.width - self.x - root.text-padding;
     height: root.height;
     text: root.text;
     color: !root.enabled && !root.busy
@@ -235,11 +259,9 @@ export component PrimaryActionButton inherits Rectangle {
   in property <bool> clickable-while-busy: false;
   in property <length> icon-size: 16px;
   in property <length> icon-gap: 7px;
-  in property <length> inline-padding: 16px;
-  in property <length> text-width: 30px;
   callback clicked();
 
-  private property <length> content-width: root.icon-size + root.icon-gap + root.text-width;
+  private property <length> content-width: root.icon-size + root.icon-gap + label.width;
   private property <length> content-x: (root.width - root.content-width) / 2;
   private property <bool> action-enabled: root.enabled && (!root.busy || root.clickable-while-busy);
 
@@ -278,9 +300,9 @@ export component PrimaryActionButton inherits Rectangle {
       : SpotlitTheme.text_on_selected(root.dark-theme);
   }
 
-  Text {
+  label := Text {
     x: root.content-x + root.icon-size + root.icon-gap;
-    width: root.width - root.content-x - root.icon-size - root.icon-gap - root.inline-padding;
+    width: min(self.preferred-width, root.width - 20px - root.icon-size - root.icon-gap);
     height: root.height;
     text: root.text;
     color: !root.enabled && !root.busy
@@ -503,12 +525,8 @@ export component ModalHeaderButton inherits IconButton {
   show-tooltip: false;
 }
 
-export component FolderActionButton inherits IconButton {
-  width: 36px;
-  height: 36px;
-  icon-size: 18px;
-  tooltip-above: true;
-  tooltip-align-end: true;
+export component FolderActionButton inherits Button {
+  width: 94px;
 }
 
 export component Segment inherits Rectangle {
@@ -639,22 +657,19 @@ export component SettingsNavButton inherits Rectangle {
   }
 
   height: 34px;
-  border-radius: 6px;
-  border-width: 1px;
-  border-color: !root.enabled
-    ? SpotlitTheme.border_disabled(root.dark-theme)
-    : root.selected
-      ? SpotlitTheme.surface_selected(root.dark-theme)
-      : touch.has-hover
-        ? SpotlitTheme.border_muted(root.dark-theme)
-        : SpotlitTheme.clear();
-  background: !root.enabled
-    ? SpotlitTheme.surface_muted(root.dark-theme)
-    : root.selected
-      ? SpotlitTheme.surface_selected(root.dark-theme)
-      : touch.pressed
-        ? SpotlitTheme.surface_pressed(root.dark-theme)
-        : (touch.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.clear());
+  border-radius: 4px;
+  background: root.selected ? SpotlitTheme.surface_pressed(root.dark-theme)
+    : root.enabled && touch.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.clear();
+
+  if root.selected: Rectangle {
+    x: 2px;
+    y: 8px;
+    width: 3px;
+    height: root.height - 16px;
+    border-radius: 1.5px;
+    background: root.enabled ? SpotlitTheme.border_focus(root.dark-theme) : SpotlitTheme.border_disabled(root.dark-theme);
+    accessible-role: none;
+  }
 
   Text {
     x: 10px;
@@ -663,7 +678,7 @@ export component SettingsNavButton inherits Rectangle {
     text: root.text;
     color: !root.enabled
       ? SpotlitTheme.text_disabled(root.dark-theme)
-      : root.selected ? SpotlitTheme.text_on_selected(root.dark-theme) : SpotlitTheme.text_secondary(root.dark-theme);
+      : root.selected ? SpotlitTheme.text_primary(root.dark-theme) : SpotlitTheme.text_secondary(root.dark-theme);
     font-size: 12px;
     font-weight: root.selected ? 700 : 500;
     horizontal-alignment: left;
@@ -780,6 +795,7 @@ export component Switch inherits Rectangle {
 export component ToggleRow inherits Rectangle {
   in property <bool> checked: false;
   in property <string> text;
+  in property <string> description;
   in property <bool> enabled: true;
   in property <bool> dark-theme: false;
   private property <length> switch-width: 42px;
@@ -793,21 +809,22 @@ export component ToggleRow inherits Rectangle {
   accessible-checkable: true;
   accessible-checked: root.checked;
   accessible-label: root.text;
+  accessible-description: root.description;
   accessible-action-default => {
     if root.enabled {
       root.toggled(!root.checked);
     }
   }
 
-  height: 36px;
+  height: root.description == "" ? 36px : 48px;
   border-radius: 6px;
   background: root.row-highlighted ? SpotlitTheme.surface_muted(root.dark-theme) : SpotlitTheme.surface(root.dark-theme);
 
   Text {
     x: root.inline-padding;
-    y: 0px;
+    y: root.description == "" ? 0px : 3px;
     width: root.width - root.switch-width - root.inline-padding * 3;
-    height: root.height;
+    height: root.description == "" ? root.height : 22px;
     text: root.text;
     color: !root.enabled
       ? SpotlitTheme.text_disabled(root.dark-theme)
@@ -815,6 +832,17 @@ export component ToggleRow inherits Rectangle {
     font-size: 12px;
     vertical-alignment: center;
     overflow: elide;
+  }
+
+  if root.description != "": BodyText {
+    x: root.inline-padding;
+    y: 25px;
+    width: root.width - root.switch-width - root.inline-padding * 3;
+    height: 18px;
+    text: root.description;
+    dark-theme: root.dark-theme;
+    color: SpotlitTheme.text_tertiary(root.dark-theme);
+    accessible-role: none;
   }
 
   Switch {
