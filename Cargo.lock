@@ -4394,7 +4394,7 @@ dependencies = [
 
 [[package]]
 name = "spotlit"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "image",
