@@ -1,0 +1,228 @@
+import { LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { BodyText, Button, SettingRow, SettingsSection, ToggleRow } from "../foundation.slint";
+import { UpdateAction, UpdateStatus, UpdateTransfer } from "../models.slint";
+import { ChoiceField } from "controls.slint";
+
+export component UpdatesPage inherits VerticalLayout {
+  in property <length> page-width: 460px;
+  in property <bool> dark-theme: false;
+  in property <bool> controls-enabled: true;
+  in property <bool> external-action-pending: false;
+  in property <string> external-action-key: "";
+  in property <bool> automatic-update-checks-enabled: true;
+  in property <string> update-proxy-mode: "environment";
+  in property <string> update-proxy-url: "";
+  private property <string> proxy-draft-mode: root.update-proxy-mode;
+  private property <string> proxy-draft-url: root.update-proxy-url;
+  out property <bool> proxy-dirty: root.proxy-draft-mode != root.update-proxy-mode || root.proxy-draft-url != root.update-proxy-url;
+  private property <bool> can-save-proxy: root.controls-enabled && root.proxy-dirty && (root.proxy-draft-mode != "custom" || root.proxy-draft-url != "");
+  in-out property <bool> confirm-close;
+  callback close-requested();
+  callback edit-resumed();
+
+  function save-proxy() {
+    if root.can-save-proxy {
+      root.update-proxy-saved(root.proxy-draft-mode, root.proxy-draft-url);
+    }
+  }
+
+  function discard-proxy() {
+    let close = root.confirm-close;
+    root.proxy-draft-mode = root.update-proxy-mode;
+    root.proxy-draft-url = root.update-proxy-url;
+    root.confirm-close = false;
+    if close { root.close-requested(); }
+    else { root.edit-resumed(); }
+  }
+
+  changed visible => { if !root.visible { root.confirm-close = false; } }
+  changed proxy-dirty => { if !root.proxy-dirty { root.confirm-close = false; } }
+  changed update-proxy-mode => { root.proxy-draft-mode = root.update-proxy-mode; }
+  changed update-proxy-url => { root.proxy-draft-url = root.update-proxy-url; }
+  in property <string> update-status-text: "Not checked";
+  in property <UpdateStatus> update-status-kind: UpdateStatus.not-checked;
+  in property <UpdateTransfer> update-transfer;
+  in property <UpdateAction> update-action-kind: UpdateAction.check;
+  callback automatic-update-checks-changed(bool);
+  callback update-proxy-saved(string, string);
+  callback update-check-requested();
+  callback update-action-requested();
+  private property <bool> working: root.update-status-kind == UpdateStatus.checking
+    || root.update-status-kind == UpdateStatus.downloading || root.update-status-kind == UpdateStatus.installing;
+
+  width: root.page-width;
+  spacing: 16px;
+
+  if root.visible: SettingsSection {
+    width: root.page-width;
+    title: @tr("Version and updates");
+    dark-theme: root.dark-theme;
+
+    ToggleRow {
+      checked: root.automatic-update-checks-enabled;
+      text: @tr("Automatically check for updates");
+      enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.automatic-update-checks-changed(enabled);
+      }
+    }
+
+    SettingRow {
+      label: @tr("Version status");
+      dark-theme: root.dark-theme;
+
+      BodyText {
+        text: root.update-status-text;
+        dark-theme: root.dark-theme;
+        width: root.working ? 298px : 224px;
+        horizontal-alignment: right;
+      }
+
+      if !root.working: Button {
+        accessible-id: "update-action";
+        text: root.update-action-kind == UpdateAction.view
+          ? @tr("View")
+          : root.update-action-kind == UpdateAction.download
+            ? @tr("Download")
+            : root.update-action-kind == UpdateAction.install
+              ? @tr("Install")
+              : root.update-action-kind == UpdateAction.restart
+                ? @tr("Restart")
+                : @tr("Check");
+        assistive-label: root.update-action-kind == UpdateAction.view
+          ? @tr("View Latest Spotlit Release")
+          : root.update-action-kind == UpdateAction.download
+            ? @tr("Download Spotlit Update")
+            : root.update-action-kind == UpdateAction.install
+              ? @tr("Install Spotlit Update")
+              : root.update-action-kind == UpdateAction.restart
+                ? @tr("Restart Spotlit")
+                : @tr("Check for Spotlit Updates");
+        enabled: root.controls-enabled && !root.external-action-pending
+          && root.update-action-kind != UpdateAction.none
+          && !(root.proxy-dirty && (root.update-action-kind == UpdateAction.check || root.update-action-kind == UpdateAction.download));
+        busy: root.external-action-pending && root.external-action-key == "update-release";
+        dark-theme: root.dark-theme;
+        width: 108px;
+        clicked => {
+          if root.update-action-kind == UpdateAction.check {
+            root.update-check-requested();
+          } else {
+            root.update-action-requested();
+          }
+        }
+      }
+    }
+
+    if root.working: VerticalLayout {
+      spacing: 4px;
+      height: root.update-status-kind == UpdateStatus.downloading && root.update-transfer.amount != "" ? 28px : 4px;
+      ProgressIndicator {
+        height: 4px;
+        accessible-label: root.update-status-text;
+        indeterminate: root.update-status-kind != UpdateStatus.downloading || root.update-transfer.amount == "";
+        progress: root.update-transfer.percent / 100;
+      }
+      if root.update-status-kind == UpdateStatus.downloading && root.update-transfer.amount != "": HorizontalLayout {
+        height: 20px;
+        spacing: 8px;
+        BodyText {
+          text: root.update-transfer.percent + "%   " + root.update-transfer.amount;
+          dark-theme: root.dark-theme;
+        }
+        BodyText {
+          text: root.update-transfer.speed;
+          horizontal-alignment: right;
+          dark-theme: root.dark-theme;
+        }
+      }
+    }
+  }
+
+  if root.visible: SettingsSection {
+    width: root.page-width;
+    title: @tr("Network proxy");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Proxy for updates");
+      dark-theme: root.dark-theme;
+
+      ChoiceField {
+        width: 298px;
+        accessible-id: "proxy-mode";
+        accessible-label: @tr("Proxy for updates");
+        enabled: root.controls-enabled;
+        model: [@tr("Environment"), @tr("Direct"), @tr("HTTP Proxy")];
+        current-index: root.proxy-draft-mode == "custom" ? 2 : root.proxy-draft-mode == "direct" ? 1 : 0;
+        selected => {
+          root.proxy-draft-mode = self.current-index == 2 ? "custom" : self.current-index == 1 ? "direct" : "environment";
+        }
+      }
+    }
+
+    if root.proxy-draft-mode == "custom": SettingRow {
+      label: @tr("Address");
+      dark-theme: root.dark-theme;
+
+      LineEdit {
+        accessible-id: "proxy-address";
+        text <=> root.proxy-draft-url;
+        placeholder-text: "http://127.0.0.1:7890";
+        accessible-label: @tr("HTTP Proxy Address");
+        enabled: root.controls-enabled;
+        width: 298px;
+        height: 34px;
+        accepted => { root.save-proxy(); }
+      }
+    }
+
+    if root.proxy-dirty: VerticalLayout {
+      spacing: 8px;
+      BodyText {
+        accessible-id: "proxy-unsaved";
+        accessible-role: text;
+        text: root.confirm-close ? @tr("Save proxy changes before closing settings?")
+          : root.proxy-draft-mode == "custom" && root.proxy-draft-url == ""
+            ? @tr("Enter a proxy address to save your changes.")
+            : @tr("Unsaved proxy changes. Save before checking or downloading updates.");
+        height: self.preferred-height;
+        wrap: word-wrap;
+        horizontal-alignment: right;
+        font-weight: root.confirm-close ? 600 : 400;
+        dark-theme: root.dark-theme;
+      }
+      HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        if root.confirm-close: Button {
+          accessible-id: "proxy-cancel";
+          text: @tr("Cancel");
+          width: 100px;
+          enabled: root.controls-enabled;
+          dark-theme: root.dark-theme;
+          clicked => { root.confirm-close = false; root.edit-resumed(); }
+        }
+        Button {
+          accessible-id: "proxy-discard";
+          text: @tr("Discard");
+          width: 110px;
+          enabled: root.controls-enabled;
+          dark-theme: root.dark-theme;
+          clicked => { root.discard-proxy(); }
+        }
+        Button {
+          accessible-id: "proxy-save";
+          text: root.confirm-close ? @tr("Save and close") : @tr("Save");
+          assistive-label: root.confirm-close ? self.text : @tr("Save Update Proxy");
+          width: root.confirm-close ? 180px : 110px;
+          enabled: root.can-save-proxy;
+          primary: true;
+          dark-theme: root.dark-theme;
+          clicked => { root.save-proxy(); }
+        }
+      }
+    }
+  }
+}

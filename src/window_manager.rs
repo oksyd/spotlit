@@ -159,6 +159,7 @@ impl WindowManager {
             self.ui_sink.clear_current();
             self.app_state.cancel_window_work();
             window_presenter::cancel_pending_window_work();
+            crate::bridge::release_list_thumbnails(app);
             app.window().set_minimized(false);
             tracing::info!(window_id, "main window hidden to tray");
         }

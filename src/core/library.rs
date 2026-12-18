@@ -130,25 +130,7 @@ impl WallpaperLibrary {
 
                 updated += 1;
             } else {
-                self.state.wallpapers.insert(
-                    item.id.clone(),
-                    Wallpaper {
-                        id: item.id,
-                        source_path: item.source_path,
-                        cached_path: item.cached_path,
-                        thumbnail_path: item.thumbnail_path,
-                        favorite_path: None,
-                        spotlight: SpotlightMetadata::default(),
-                        width: item.width,
-                        height: item.height,
-                        sha256: item.sha256,
-                        bing_captions: Default::default(),
-                        discovered_at: now,
-                        last_seen_at: Some(now),
-                        favorited_at: None,
-                        last_synced_at: None,
-                    },
-                );
+                self.insert_scanned(item, SpotlightMetadata::default(), now, now);
                 inserted += 1;
             }
         }
@@ -214,6 +196,9 @@ impl WallpaperLibrary {
             .get_mut(id)
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))?;
 
+        if wallpaper.source_path == wallpaper.cached_path {
+            wallpaper.source_path = cached_path.clone();
+        }
         wallpaper.cached_path = cached_path;
         wallpaper.thumbnail_path = thumbnail_path;
         wallpaper.favorite_path = favorite_path;
@@ -266,17 +251,18 @@ impl WallpaperLibrary {
         normalized
     }
 
-    pub fn remove_unretained_cache(&mut self, retain_id: &WallpaperId) -> Result<usize> {
-        let removable_ids: Vec<_> = self
-            .state
+    pub(crate) fn unretained_ids(&self, retain_id: &WallpaperId) -> Vec<WallpaperId> {
+        self.state
             .wallpapers
             .iter()
             .filter(|(id, wallpaper)| *id != retain_id && !wallpaper.is_favorite())
             .map(|(id, _)| id.clone())
-            .collect();
+            .collect()
+    }
 
+    pub fn remove_unretained_cache(&mut self, retain_id: &WallpaperId) -> Result<usize> {
         let mut removed = 0;
-        for id in removable_ids {
+        for id in self.unretained_ids(retain_id) {
             let Some(wallpaper) = self.state.wallpapers.get(&id) else {
                 continue;
             };
@@ -292,16 +278,20 @@ impl WallpaperLibrary {
         Ok(removed)
     }
 
+    pub(crate) fn history_removals(
+        &self,
+        retain_id: Option<&WallpaperId>,
+        limit: Option<NonZeroU16>,
+    ) -> Vec<WallpaperId> {
+        history_removal_candidates(self.state.wallpapers.iter(), retain_id, limit)
+    }
+
     pub fn enforce_history_limit(
         &mut self,
         retain_id: Option<&WallpaperId>,
         max_history_wallpapers: Option<NonZeroU16>,
     ) -> Result<usize> {
-        let removable_ids = history_removal_candidates(
-            self.state.wallpapers.iter(),
-            retain_id,
-            max_history_wallpapers,
-        );
+        let removable_ids = self.history_removals(retain_id, max_history_wallpapers);
 
         let mut removed = 0;
         for id in removable_ids {
@@ -383,15 +373,65 @@ impl WallpaperLibrary {
         Some(removed)
     }
 
+    pub fn known_bing_slugs(&self) -> std::collections::HashSet<&str> {
+        self.state
+            .wallpapers
+            .values()
+            .filter_map(|w| w.spotlight.content_id.as_deref())
+            .chain(
+                self.state
+                    .dismissed
+                    .values()
+                    .flatten()
+                    .filter_map(|key| key.strip_prefix("content:")),
+            )
+            .filter_map(crate::core::bing_identity)
+            .map(|(slug, _)| slug)
+            .collect()
+    }
+
+    pub fn new_history_hash(&self, id: &WallpaperId) -> bool {
+        !self.state.wallpapers.contains_key(id) && !self.state.dismissed.contains_key(id)
+    }
+
+    pub fn insert_scanned(
+        &mut self,
+        item: ScannedWallpaper,
+        metadata: SpotlightMetadata,
+        date: Timestamp,
+        seen_at: Timestamp,
+    ) {
+        self.state.wallpapers.insert(
+            item.id.clone(),
+            Wallpaper {
+                id: item.id,
+                source_path: item.source_path,
+                cached_path: item.cached_path,
+                thumbnail_path: item.thumbnail_path,
+                favorite_path: None,
+                spotlight: metadata.normalized(),
+                width: item.width,
+                height: item.height,
+                sha256: item.sha256,
+                bing_captions: Default::default(),
+                discovered_at: date,
+                last_seen_at: Some(seen_at),
+                favorited_at: None,
+                last_synced_at: None,
+            },
+        );
+    }
+
     pub fn discovery_filter(
         &self,
         metadata: Option<&SpotlightMetadata>,
     ) -> impl Fn(&WallpaperId) -> bool {
         let dismissed_source = metadata.and_then(provider_key).is_some_and(|key| {
-            self.state
-                .dismissed
-                .values()
-                .any(|value| value.as_ref() == Some(&key))
+            let requested_slug = provider_bing_slug(&key);
+            self.state.dismissed.values().flatten().any(|value| {
+                value == &key
+                    || (requested_slug.is_some() && provider_bing_slug(value) == requested_slug)
+            })
         });
         move |id| {
             self.state.wallpapers.contains_key(id)
@@ -449,6 +489,12 @@ impl WallpaperLibrary {
             synced_at,
         })
     }
+}
+
+fn provider_bing_slug(key: &str) -> Option<&str> {
+    key.strip_prefix("content:")
+        .and_then(crate::core::bing_identity)
+        .map(|(slug, _)| slug)
 }
 
 fn provider_key(metadata: &SpotlightMetadata) -> Option<String> {

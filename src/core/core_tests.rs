@@ -631,6 +631,64 @@ fn trim_unretained_cache_keeps_current_and_favorites()
 }
 
 #[test]
+fn historical_import_preserves_current_respects_capacity_and_remembers_dismissals()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("history-backfill");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), vec![])?;
+    let mut config = core.config().clone();
+    config.bing_history_days = 100;
+    config.max_history_wallpapers = std::num::NonZeroU16::new(1);
+    core.update_config(config)?;
+    let current = root.join("current.png");
+    let historical = root.join("older.png");
+    write_test_wallpaper(&current, 10)?;
+    write_test_wallpaper(&historical, 11)?;
+    let current = core.import_wallpaper_file(&current)?.unwrap();
+    let meta = |base: &str| SpotlightMetadata {
+        content_id: Some(format!("/th?id=OHR.{base}")),
+        title: Some("Harbor".into()),
+        ..Default::default()
+    };
+    let date = "2020-01-01T00:00:00Z".parse()?;
+    assert!(core.import_bing_history(&historical, meta("Harbor_EN-US123"), date)?);
+    assert_eq!(core.current_wallpaper().unwrap().id, current.id);
+    assert!(core.daily_wallpaper().is_none());
+    assert!(core.last_applied().is_none());
+    assert_eq!(core.history_slots(), 0);
+    assert!(!core.import_bing_history(&root.join("never-read"), meta("Other_EN-US456"), date)?);
+    let historical_item = core
+        .list_wallpapers()
+        .into_iter()
+        .find(|w| w.id != current.id)
+        .unwrap();
+    assert_eq!(historical_item.discovered_at, date);
+    let thumbnail = historical_item
+        .thumbnail_path
+        .as_ref()
+        .expect("history import creates a thumbnail");
+    assert!(image::open(thumbnail)?.width() > 0);
+    assert_eq!(historical_item.cached_path, historical_item.source_path);
+    assert!(historical_item.cached_path.is_file());
+    assert_eq!(
+        core.trim_unretained_cache()?.removed_unretained_wallpapers,
+        1
+    );
+    drop(core);
+    let mut core = SpotlitCore::open(paths, vec![])?;
+    assert_eq!(core.config().bing_history_days, 100);
+    assert_eq!(core.history_slots(), 1);
+    assert!(core.known_bing_slugs().contains("Harbor"));
+    assert!(!core.import_bing_history(&root.join("never-read"), meta("Harbor_EN-US999"), date)?);
+    assert!(
+        core.discover_wallpaper_file(&historical, Some(&meta("Harbor_ZH-CN111")))?
+            .is_none()
+    );
+    assert!(!core.import_bing_history(&current.cached_path, meta("Other_EN-US456"), date)?);
+    Ok(())
+}
+
+#[test]
 fn removing_wallpaper_deletes_cached_thumbnail_and_favorite_files()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = temp_root("remove-wallpaper");

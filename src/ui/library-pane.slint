@@ -1,0 +1,317 @@
+import { LineEdit } from "std-widgets.slint";
+import { ActionSeparator, BodyText, EmptyState, Heading, LibraryHeaderButton, Rule } from "foundation.slint";
+import { FilterTabs, WallpaperList } from "library.slint";
+import { LibraryViewport, WallpaperItem } from "models.slint";
+import { SpotlitTheme } from "theme.slint";
+
+export component LibraryDivider inherits Rectangle {
+  in property <bool> dark-theme;
+  in property <bool> enabled;
+  callback dragged(length);
+  callback reset();
+  accessible-role: groupbox;
+  accessible-id: "library-divider";
+  accessible-label: @tr("Library width");
+
+  Rectangle {
+    width: hit.pressed || hit.has-hover ? 3px : 2px;
+    height: hit.pressed || hit.has-hover ? 54px : 32px;
+    border-radius: 2px;
+    background: hit.pressed || hit.has-hover ? SpotlitTheme.border_focus(root.dark-theme) : SpotlitTheme.border_muted(root.dark-theme);
+  }
+  hit := TouchArea {
+    enabled: root.enabled;
+    mouse-cursor: col-resize;
+    private property <length> grab-x;
+    pointer-event(event) => {
+      if event.kind == PointerEventKind.down { self.grab-x = self.mouse-x; }
+    }
+    moved => {
+      // The divider follows the pointer, so the local displacement is incremental.
+      if self.pressed { root.dragged(self.mouse-x - self.grab-x); }
+    }
+    double-clicked => { root.reset(); }
+  }
+}
+
+export component LibraryPane inherits Rectangle {
+  in property <[WallpaperItem]> library-items;
+  in property <bool> enabled;
+  in property <bool> dark-theme;
+  in property <bool> favorites-only-enabled;
+  in property <bool> library-commandable;
+  in property <bool> library-filter-commandable;
+  in property <bool> settings-openable;
+  in property <bool> settings-busy;
+  in property <bool> refresh-pending;
+  in property <bool> import-pending;
+  in property <bool> can-favorite;
+  in property <bool> has-active-wallpaper;
+  in property <string> library-summary;
+  in property <string> favorite-summary;
+  in property <string> selected-id;
+  in property <string> daily-id;
+  in property <string> last-applied-id;
+  in property <string> last-applied-time;
+  in property <string> favorite-pending-id;
+  in property <string> removing-wallpaper-id;
+  out property <bool> search-open;
+  out property <bool> search-focused: search-field.has-focus;
+  out property <string> search-query;
+  private property <length> browse-offset;
+  private property <bool> has-visible-wallpapers: root.library-items.length > 0;
+  callback request-refresh();
+  callback request-import();
+  callback open-settings();
+  callback focus-main-workspace();
+  callback select-library-filter(bool);
+  callback select-wallpaper(WallpaperItem);
+  callback request-favorite-toggle(string, bool);
+  callback viewport-reported(LibraryViewport);
+
+  private property <length> panel-padding: 12px;
+  private property <length> library-section-spacing: 10px;
+  private property <length> library-header-height: 40px;
+  private property <length> library-header-tool-size: root.width < 330px ? 30px : 36px;
+  private property <length> library-header-tool-gap: root.width < 330px ? 5px : 8px;
+  private property <length> library-header-tools-width: root.library-header-tool-size * 4 + root.library-header-tool-gap * 4 + 1px;
+  private property <length> library-filter-height: 32px;
+  private property <length> library-list-height: root.height
+    - root.panel-padding * 2
+    - root.library-header-height
+    - root.library-filter-height
+    - root.library-section-spacing * 3
+    - 1px;
+  out property <int> page-navigation-step: max(1, floor((library-list.visible-height - library-list.content-y) / library-list.row-height) - ceil(-library-list.content-y / library-list.row-height));
+
+  public function reveal-library-row(row: int) { library-list.ensure-row-visible(row, ScrollBehavior.instant); }
+  public function open-search() {
+    if !root.search-open {
+      root.browse-offset = library-list.content-y;
+      root.search-open = true;
+    }
+    search-field.focus();
+  }
+  public function close-search() {
+    root.search-open = false;
+    root.search-query = "";
+    library-list.content-y = root.browse-offset;
+    root.focus-main-workspace();
+  }
+
+  horizontal-stretch: 0;
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: SpotlitTheme.border_subtle(root.dark-theme);
+  background: SpotlitTheme.surface(root.dark-theme);
+  clip: true;
+
+  VerticalLayout {
+    width: parent.width;
+    height: parent.height;
+    padding: root.panel-padding;
+    spacing: root.library-section-spacing;
+
+    HorizontalLayout {
+      height: root.library-header-height;
+      spacing: 8px;
+
+      VerticalLayout {
+        spacing: 2px;
+        horizontal-stretch: 1;
+
+        Heading {
+          text: @tr("Library");
+          dark-theme: root.dark-theme;
+          size: 18;
+          height: 22px;
+        }
+
+        BodyText {
+          text: root.search-open && root.search-query != "" ? @tr("{n} match" | "{n} matches" % root.library-items.length)
+            : root.favorites-only-enabled ? root.favorite-summary : root.library-summary;
+          dark-theme: root.dark-theme;
+          height: 16px;
+        }
+      }
+
+      Rectangle {
+        width: root.library-header-tools-width;
+        height: root.library-header-height;
+        horizontal-stretch: 0;
+        background: SpotlitTheme.clear();
+
+        HorizontalLayout {
+          y: (parent.height - root.library-header-tool-size) / 2;
+          height: root.library-header-tool-size;
+          spacing: root.library-header-tool-gap;
+
+          LibraryHeaderButton {
+            icon: root.search-open ? @image-url("../../resources/icons/close.svg") : @image-url("../../resources/icons/search.svg");
+            label: root.search-open ? @tr("Close search") : @tr("Search wallpapers");
+            tooltip: root.search-open ? @tr("Close") : @tr("Search");
+            enabled: root.enabled;
+            dark-theme: root.dark-theme;
+            width: root.library-header-tool-size;
+            height: root.library-header-tool-size;
+            clicked => {
+              if root.search-open { root.close-search(); } else { root.open-search(); }
+            }
+          }
+
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/refresh.svg");
+            label: @tr("Refresh Library");
+            tooltip: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
+            tooltip-width: root.refresh-pending ? 78px : 62px;
+            enabled: root.library-commandable;
+            busy: root.refresh-pending;
+            dark-theme: root.dark-theme;
+            width: root.library-header-tool-size;
+            height: root.library-header-tool-size;
+            clicked => {
+              root.request-refresh();
+            }
+          }
+
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/import.svg");
+            label: @tr("Import Wallpaper");
+            tooltip: root.import-pending ? @tr("Opening") : @tr("Import");
+            tooltip-width: root.import-pending ? 62px : 56px;
+            enabled: root.library-commandable;
+            busy: root.import-pending;
+            dark-theme: root.dark-theme;
+            width: root.library-header-tool-size;
+            height: root.library-header-tool-size;
+            clicked => {
+              root.request-import();
+            }
+          }
+
+          ActionSeparator {
+            height: root.library-header-tool-size;
+            line-height: 20px;
+            dark-theme: root.dark-theme;
+          }
+
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/settings.svg");
+            label: @tr("Settings");
+            tooltip: @tr("Settings");
+            tooltip-width: 64px;
+            tooltip-align-end: true;
+            enabled: root.settings-openable;
+            busy: root.settings-busy;
+            clickable-while-busy: true;
+            dark-theme: root.dark-theme;
+            width: root.library-header-tool-size;
+            height: root.library-header-tool-size;
+            clicked => {
+              root.open-settings();
+            }
+          }
+        }
+      }
+    }
+
+    Rectangle {
+      height: root.library-filter-height;
+      FilterTabs {
+        x: 0px;
+        visible: !root.search-open;
+        favorites-only: root.favorites-only-enabled;
+        enabled: root.library-filter-commandable;
+        dark-theme: root.dark-theme;
+        changed(favorites-only) => { root.select-library-filter(favorites-only); }
+      }
+      search-field := LineEdit {
+        visible: root.search-open;
+        enabled: root.search-open && root.enabled;
+        width: parent.width;
+        height: parent.height;
+        placeholder-text: root.favorites-only-enabled ? @tr("Search favorites") : @tr("Search wallpapers");
+        accessible-label: self.placeholder-text;
+        text <=> root.search-query;
+        edited => { library-list.content-y = 0px; }
+        accepted => {
+          if root.has-visible-wallpapers {
+            root.select-wallpaper(root.library-items[0]);
+            root.reveal-library-row(0);
+            root.focus-main-workspace();
+          }
+        }
+      }
+    }
+
+    Rule {
+      dark-theme: root.dark-theme;
+    }
+
+    library-list := WallpaperList {
+      visible: root.has-visible-wallpapers;
+      items: root.library-items;
+      viewport-reported(rows) => { root.viewport-reported(rows); }
+      assistive-label: root.favorites-only-enabled ? @tr("Favorite Wallpapers") : @tr("All Wallpapers");
+      enabled: root.enabled;
+      favorite-action-enabled: root.can-favorite;
+      favorite-pending-id: root.favorite-pending-id;
+      removing-wallpaper-id: root.removing-wallpaper-id;
+      dark-theme: root.dark-theme;
+      selected-id: root.selected-id;
+      daily-id: root.daily-id;
+      last-applied-id: root.last-applied-id;
+      last-applied-time: root.last-applied-time;
+      width: root.width - root.panel-padding * 2;
+      height: root.library-list-height;
+      selected(item) => {
+        root.select-wallpaper(item);
+      }
+      favorite-toggled(id, favorite) => {
+        root.request-favorite-toggle(id, favorite);
+      }
+    }
+
+    if !root.search-open && !root.favorites-only-enabled && root.has-active-wallpaper && !root.has-visible-wallpapers: EmptyState {
+      title: @tr("No Wallpapers");
+      body: "";
+      primary-action-text: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
+      secondary-action-text: root.import-pending ? @tr("Opening") : @tr("Import");
+      primary-action-enabled: root.library-commandable;
+      secondary-action-enabled: root.library-commandable;
+      primary-action-busy: root.refresh-pending;
+      secondary-action-busy: root.import-pending;
+      dark-theme: root.dark-theme;
+      content-height: 66px;
+      width: root.width - root.panel-padding * 2;
+      height: root.library-list-height;
+      primary-action-clicked => {
+        root.request-refresh();
+      }
+      secondary-action-clicked => {
+        root.request-import();
+      }
+    }
+
+    if !root.search-open && root.favorites-only-enabled && !root.has-visible-wallpapers: EmptyState {
+      title: @tr("No Favorites");
+      body: "";
+      primary-action-text: @tr("Show All");
+      primary-action-enabled: root.library-filter-commandable;
+      dark-theme: root.dark-theme;
+      content-height: 66px;
+      width: root.width - root.panel-padding * 2;
+      height: root.library-list-height;
+      primary-action-clicked => {
+        root.select-library-filter(false);
+      }
+    }
+
+    if root.search-open && !root.has-visible-wallpapers: EmptyState {
+      title: @tr("No matching wallpapers");
+      dark-theme: root.dark-theme;
+      width: root.width - root.panel-padding * 2;
+      height: root.library-list-height;
+    }
+  }
+}

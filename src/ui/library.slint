@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { WallpaperItem } from "models.slint";
+import { LibraryViewport, WallpaperItem } from "models.slint";
 import { ActionFocus, BodyText, FocusRing, Heading } from "foundation.slint";
 import { SpotlitTheme } from "theme.slint";
 
@@ -278,7 +278,9 @@ export component ThumbnailArt inherits Rectangle {
 export component WallpaperRow inherits Rectangle {
   in property <WallpaperItem> item;
   in property <bool> active: false;
-  in property <bool> current: false;
+  in property <bool> daily: false;
+  in property <bool> last-applied: false;
+  in property <string> last-applied-time;
   in property <bool> enabled: true;
   in property <bool> favorite-action-enabled: true;
   in property <string> favorite-pending-id: "";
@@ -288,30 +290,34 @@ export component WallpaperRow inherits Rectangle {
   callback selected(WallpaperItem);
   callback favorite-toggled(WallpaperItem, bool);
 
-  private property <string> favorite-accessible-label: root.item.favorite ? " Favorite." : "";
-  private property <string> current-accessible-label: root.current ? " Current wallpaper." : "";
   private property <bool> row-removing: root.removing-wallpaper-id != "" && root.removing-wallpaper-id == root.item.id;
-  private property <string> removing-accessible-label: root.row-removing ? " Removing." : "";
-  private property <string> accessible-details: (root.item.caption != "" ? root.item.caption + ". " : "") + root.item.details + root.favorite-accessible-label + root.current-accessible-label + root.removing-accessible-label;
+  private property <string> accessible-details: root.item.list-subtitle
+    + (root.item.favorite ? ". " + @tr("Favorite") : "")
+    + (root.daily ? ". " + @tr("Daily") : "")
+    + (root.last-applied ? ". " + @tr("Last applied to lock screen: {}", root.last-applied-time) : "")
+    + (root.row-removing ? ". " + @tr("Removing") : "");
   private property <length> row-padding: 8px;
-  private property <length> thumbnail-width: 88px;
-  private property <length> thumbnail-height: 52px;
-  private property <length> content-height: 42px;
-  private property <length> content-gap: 12px;
-  private property <length> action-lane-width: 42px;
+  private property <bool> compact: root.width < 300px;
+  private property <length> thumbnail-width: root.compact ? 64px : 88px;
+  private property <length> thumbnail-height: root.compact ? 40px : 52px;
+  private property <bool> show-status: root.daily || root.last-applied;
+  private property <length> content-height: root.show-status ? 56px : 42px;
+  private property <length> content-gap: root.compact ? 8px : 12px;
+  private property <length> action-lane-width: root.compact ? 32px : 36px;
   private property <length> removing-lane-width: 54px;
   private property <length> status-lane-width: root.row-removing ? root.removing-lane-width : root.action-lane-width;
   private property <length> favorite-action-size: 32px;
   private property <length> favorite-icon-size: 15px;
   private property <length> active-indicator-width: 4px;
-  private property <length> current-badge-width: 54px;
-  private property <length> current-badge-height: 18px;
-  private property <length> current-badge-inset: 6px;
   private property <bool> row-selectable: root.enabled && !root.row-removing;
   private property <bool> row-hovered: root.row-selectable && touch.has-hover;
   private property <bool> row-pressed: root.row-selectable && touch.pressed;
   private property <bool> favorite-busy: root.favorite-pending-id != "" && root.favorite-pending-id == root.item.id;
   private property <bool> show-favorite-action: !root.row-removing && (root.item.favorite || root.favorite-busy || (root.enabled && root.favorite-action-enabled && (root.active || touch.has-hover || favorite-action.focused || key-focus.has-focus)));
+
+  Tooltip {
+    text: @markdown("**\{root.item.title}**\n\n\{root.item.list-subtitle}\n\n\{root.item.caption}");
+  }
 
   accessible-role: list-item;
   accessible-enabled: root.row-selectable;
@@ -357,7 +363,7 @@ export component WallpaperRow inherits Rectangle {
       width: parent.width;
       height: parent.height;
       active: root.active;
-      current: root.current;
+      current: root.daily;
       favorite: root.item.favorite;
       dark-theme: root.dark-theme;
     }
@@ -370,28 +376,6 @@ export component WallpaperRow inherits Rectangle {
       image-fit: cover;
       accessible-role: none;
     }
-
-    if root.current: Rectangle {
-      x: root.current-badge-inset;
-      y: root.thumbnail-height - root.current-badge-height - root.current-badge-inset;
-      width: root.current-badge-width;
-      height: root.current-badge-height;
-      border-radius: 4px;
-      background: SpotlitTheme.thumbnail_badge_bg();
-      accessible-role: none;
-
-      Text {
-        width: parent.width;
-        height: parent.height;
-        text: @tr("Current");
-        color: SpotlitTheme.text_on_selected(false);
-        font-size: 9px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-      }
-    }
   }
 
   VerticalLayout {
@@ -399,7 +383,7 @@ export component WallpaperRow inherits Rectangle {
     y: (root.height - root.content-height) / 2;
     width: root.width - root.row-padding * 2 - root.thumbnail-width - root.content-gap - root.status-lane-width;
     height: root.content-height;
-    spacing: 6px;
+    spacing: root.show-status ? 2px : 6px;
 
     Heading {
       text: root.item.title;
@@ -409,9 +393,33 @@ export component WallpaperRow inherits Rectangle {
     }
 
     BodyText {
-      text: root.item.caption != "" ? root.item.caption : root.item.details;
+      text: root.item.list-subtitle;
       dark-theme: root.dark-theme;
       height: 18px;
+    }
+    if root.show-status: HorizontalLayout {
+      height: 16px;
+      spacing: 5px;
+      alignment: start;
+      if root.daily: Text {
+        text: @tr("Daily");
+        color: SpotlitTheme.text_feedback(root.dark-theme);
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+      }
+      if root.last-applied: Image {
+        source: @image-url("../../resources/icons/lock.svg");
+        width: 13px;
+        height: 16px;
+        image-fit: contain;
+        colorize: SpotlitTheme.text_secondary(root.dark-theme);
+      }
+      if root.last-applied: BodyText {
+        text: @tr("Last applied");
+        dark-theme: root.dark-theme;
+        font-size: 11px;
+      }
     }
   }
 
@@ -459,7 +467,7 @@ export component WallpaperRow inherits Rectangle {
     height: 18px;
     text: @tr("Removing");
     color: SpotlitTheme.danger_text(root.dark-theme);
-    font-size: 9px;
+    font-size: 11px;
     font-weight: 700;
     horizontal-alignment: center;
     vertical-alignment: center;
@@ -487,7 +495,9 @@ export component WallpaperRow inherits Rectangle {
 export component WallpaperList inherits ListView {
   in property <[WallpaperItem]> items;
   in property <string> selected-id: "";
-  in property <string> current-id: "";
+  in property <string> daily-id;
+  in property <string> last-applied-id;
+  in property <string> last-applied-time;
   in property <string> assistive-label: @tr("Wallpaper Library");
   in property <bool> favorite-action-enabled: true;
   in property <string> favorite-pending-id: "";
@@ -495,6 +505,13 @@ export component WallpaperList inherits ListView {
   in property <bool> dark-theme: false;
   in property <length> row-height: 72px;
   in property <length> row-gutter: 12px;
+  private property <LibraryViewport> visible-rows: {
+    first: max(0, floor(-root.content-y / root.row-height)),
+    count: ceil(root.visible-height / root.row-height) + 1,
+  };
+  callback viewport-reported(LibraryViewport);
+  init => { root.viewport-reported(root.visible-rows); }
+  changed visible-rows => { root.viewport-reported(root.visible-rows); }
   callback selected(WallpaperItem);
   callback favorite-toggled(string, bool);
 
@@ -505,7 +522,9 @@ export component WallpaperList inherits ListView {
   for item[i] in root.items: WallpaperRow {
     item: item;
     active: root.selected-id == item.id;
-    current: root.current-id == item.id;
+    daily: root.daily-id != "" && root.daily-id == item.id;
+    last-applied: root.last-applied-id != "" && root.last-applied-id == item.id;
+    last-applied-time: root.last-applied-time;
     enabled: root.enabled;
     favorite-action-enabled: root.favorite-action-enabled;
     favorite-pending-id: root.favorite-pending-id;

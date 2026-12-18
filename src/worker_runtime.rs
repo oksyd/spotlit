@@ -103,7 +103,8 @@ fn snapshot_from_event(event: &WorkerEvent) -> Option<&Snapshot> {
         | WorkerEvent::Synced(_, snapshot)
         | WorkerEvent::FavoriteUpdated(_, snapshot)
         | WorkerEvent::SettingsUpdated(_, snapshot) => Some(snapshot),
-        WorkerEvent::AutoSyncIdle
+        WorkerEvent::ConfirmHistoryLimit { .. }
+        | WorkerEvent::AutoSyncIdle
         | WorkerEvent::ConfigUpdated(_, _)
         | WorkerEvent::OpenedPath(_)
         | WorkerEvent::Failed(_) => None,
@@ -129,7 +130,12 @@ fn spawn_worker_thread(worker: Worker, events: WorkerEvents) -> io::Result<Sende
                 let command_name = command.name();
                 let started_at = Instant::now();
                 let event = worker.handle(command);
-                let can_warm_preview_cache = snapshot_from_event(&event).is_some();
+                let missing_thumbnails = snapshot_from_event(&event).is_some_and(|snapshot| {
+                    snapshot
+                        .wallpapers
+                        .iter()
+                        .any(|w| w.thumbnail_path.is_none())
+                });
                 events(event);
                 let elapsed = started_at.elapsed();
                 tracing::info!(
@@ -141,8 +147,7 @@ fn spawn_worker_thread(worker: Worker, events: WorkerEvents) -> io::Result<Sende
                     diagnostics::record(Metric::FirstScan, elapsed);
                 }
                 match update_pending_thumbnail_warmup(
-                    command_name,
-                    can_warm_preview_cache,
+                    missing_thumbnails,
                     command_preempted_thumbnail_warmup,
                     &mut pending_thumbnail_warmup,
                     Instant::now(),
@@ -174,17 +179,12 @@ enum ThumbnailWarmupDecision {
 }
 
 fn update_pending_thumbnail_warmup(
-    command_name: &'static str,
-    can_warm_preview_cache: bool,
+    missing_thumbnails: bool,
     command_preempted_thumbnail_warmup: bool,
     pending_thumbnail_warmup: &mut Option<Instant>,
     now: Instant,
 ) -> ThumbnailWarmupDecision {
-    if can_warm_preview_cache
-        && (command_name == Command::ImportImage.name()
-            || command_name == Command::Scan.name()
-            || command_name == Command::RefreshSources.name())
-    {
+    if missing_thumbnails {
         *pending_thumbnail_warmup = Some(now + THUMBNAIL_WARM_DELAY);
         return ThumbnailWarmupDecision::Scheduled;
     }
@@ -279,17 +279,12 @@ mod tests {
     }
 
     #[test]
-    fn scan_snapshot_schedules_thumbnail_warmup() {
+    fn a_snapshot_with_missing_thumbnails_schedules_the_next_batch() {
         let now = Instant::now();
         let mut pending_thumbnail_warmup = None;
 
-        let decision = update_pending_thumbnail_warmup(
-            Command::Scan.name(),
-            true,
-            false,
-            &mut pending_thumbnail_warmup,
-            now,
-        );
+        let decision =
+            update_pending_thumbnail_warmup(true, false, &mut pending_thumbnail_warmup, now);
 
         assert_eq!(decision, ThumbnailWarmupDecision::Scheduled);
         assert_eq!(pending_thumbnail_warmup, Some(now + THUMBNAIL_WARM_DELAY));
@@ -300,7 +295,6 @@ mod tests {
         let mut pending_thumbnail_warmup = None;
 
         let decision = update_pending_thumbnail_warmup(
-            Command::Scan.name(),
             false,
             false,
             &mut pending_thumbnail_warmup,
@@ -316,28 +310,18 @@ mod tests {
         let now = Instant::now();
         let mut pending_thumbnail_warmup = Some(now);
 
-        let decision = update_pending_thumbnail_warmup(
-            Command::SetFavorite {
-                id: "id".to_string(),
-                favorite: true,
-            }
-            .name(),
-            false,
-            true,
-            &mut pending_thumbnail_warmup,
-            now,
-        );
+        let decision =
+            update_pending_thumbnail_warmup(false, true, &mut pending_thumbnail_warmup, now);
 
         assert_eq!(decision, ThumbnailWarmupDecision::Postponed);
         assert_eq!(pending_thumbnail_warmup, Some(now + THUMBNAIL_WARM_DELAY));
     }
 
     #[test]
-    fn thumbnail_warmup_command_does_not_reschedule_itself() {
+    fn completed_warmup_does_not_reschedule_itself() {
         let mut pending_thumbnail_warmup = None;
 
         let decision = update_pending_thumbnail_warmup(
-            Command::WarmThumbnails.name(),
             false,
             false,
             &mut pending_thumbnail_warmup,

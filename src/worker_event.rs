@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub current: Option<Wallpaper>,
+    pub current_is_daily: bool,
     pub last_applied: Option<AppliedWallpaper>,
     pub wallpapers: Vec<Wallpaper>,
     pub config: AppConfig,
@@ -25,6 +26,7 @@ pub struct SettingsSnapshot {
 #[derive(Debug, Clone)]
 pub enum WorkerEvent {
     AutoSyncIdle,
+    ConfirmHistoryLimit { limit: u16, count: usize },
     ConfigUpdated(String, SettingsSnapshot),
     OpenedPath(String),
     Snapshot(Snapshot),

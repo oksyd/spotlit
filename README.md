@@ -12,6 +12,7 @@ Spotlit collects Windows Spotlight wallpapers on Windows 11 and Bing wallpapers 
 - Wallpaper previews, favorites, import, and export.
 - Manual lock screen application, desktop following, and library or favorites rotation.
 - Daily Bing wallpapers on Linux, with background refresh and offline caching.
+- On-demand US Bing history on both platforms: check the last 7, 30, or 100 days and download missing wallpapers. Older dates use the [Bing Wallpaper Archive](https://github.com/npanuhin/Bing-Wallpaper-Archive) index; images come from Bing.
 - GNOME extension for independent lock screen wallpapers, blur, and display settings.
 - System tray, background operation, and verified updates in packaged builds.
 - English, Simplified Chinese, and German interfaces, with light and dark themes.

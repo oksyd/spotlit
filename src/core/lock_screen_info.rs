@@ -87,16 +87,7 @@ pub(super) fn write_info(
     write_json_file(&path, &info)
 }
 
-pub(crate) fn bing_identity(base: &str) -> Option<(&str, &str)> {
-    let id = base.strip_prefix("/th?id=OHR.")?.split('&').next()?;
-    let (slug, edition) = id.rsplit_once('_')?;
-    let market = edition.trim_end_matches(|c: char| c.is_ascii_digit());
-    (!slug.is_empty()
-        && slug.bytes().all(|c| c.is_ascii_alphanumeric())
-        && market.len() == 5
-        && edition.len() > market.len())
-    .then_some((slug, market))
-}
+pub(crate) use super::model::bing_identity;
 
 pub(crate) fn bing_information(raw: &str) -> (Option<&str>, Option<&str>) {
     let line = raw.trim();

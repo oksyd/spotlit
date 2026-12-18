@@ -20,6 +20,9 @@ use sha2::{Digest, Sha256};
 
 use crate::core::{UpdateProxy, UpdateProxyMode};
 
+mod progress;
+pub(crate) use progress::DownloadProgress;
+
 const GITHUB_API_HOST: &str = "https://api.github.com";
 const LATEST_RELEASE_PATH: &str = "/repos/oksyd/spotlit/releases/latest";
 const RELEASE_ASSET_PATH_PREFIX: &str = "/repos/oksyd/spotlit/releases/assets/";
@@ -32,11 +35,6 @@ const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const UPDATE_STATE_FILE: &str = "state.json";
 const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS";
 const PROXY_ENV_KEYS: &[&str] = &["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
-const USER_AGENT: &str = concat!(
-    "Spotlit/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/oksyd/spotlit)"
-);
 const DISTRIBUTION: Option<&str> = option_env!("SPOTLIT_DISTRIBUTION");
 #[cfg(windows)]
 const APPLY_UPDATE_FLAG: &str = "--apply-update";
@@ -129,8 +127,6 @@ pub(crate) fn check_for_update(proxy: &UpdateProxy) -> Result<UpdateCheck> {
     let client = build_github_client(false, proxy)?;
     let response = client
         .get(LATEST_RELEASE_PATH)
-        .try_header("User-Agent", USER_AGENT)
-        .context("build GitHub release request")?
         .try_header("Accept", "application/vnd.github+json")
         .context("build GitHub release request")?
         .try_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
@@ -200,6 +196,7 @@ pub(crate) fn download_update(
     release: &ReleaseInfo,
     update_dir: &Path,
     proxy: &UpdateProxy,
+    progress: &DownloadProgress,
 ) -> Result<PreparedUpdate> {
     ensure!(
         install_supported(),
@@ -220,7 +217,13 @@ pub(crate) fn download_update(
 
     let package_path = update_dir.join(&spec.package.name);
     if !existing_package_is_valid(&package_path, spec.package.size, &expected_sha256)? {
-        download_package(&client, spec.package, &package_path, &expected_sha256)?;
+        download_package(
+            &client,
+            spec.package,
+            &package_path,
+            &expected_sha256,
+            progress,
+        )?;
     }
 
     Ok(PreparedUpdate {
@@ -586,8 +589,6 @@ fn download_asset_bytes(
     ensure!(asset.size <= max_bytes as u64, "release asset is too large");
     let response = client
         .get(format!("{RELEASE_ASSET_PATH_PREFIX}{}", asset.id))
-        .try_header("User-Agent", USER_AGENT)
-        .context("build GitHub asset request")?
         .try_header("Accept", "application/octet-stream")
         .context("build GitHub asset request")?
         .try_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
@@ -631,11 +632,10 @@ fn download_package(
     asset: &ReleaseAsset,
     destination: &Path,
     expected_sha256: &str,
+    progress: &DownloadProgress,
 ) -> Result<()> {
     let mut response = client
         .get(format!("{RELEASE_ASSET_PATH_PREFIX}{}", asset.id))
-        .try_header("User-Agent", USER_AGENT)
-        .context("build GitHub package request")?
         .try_header("Accept", "application/octet-stream")
         .context("build GitHub package request")?
         .try_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
@@ -647,7 +647,7 @@ fn download_package(
         "GitHub package request returned HTTP {}",
         response.status().as_u16()
     );
-    store_verified_package(&mut response, asset, destination, expected_sha256)
+    store_verified_package(&mut response, asset, destination, expected_sha256, progress)
 }
 
 fn store_verified_package(
@@ -655,6 +655,7 @@ fn store_verified_package(
     asset: &ReleaseAsset,
     destination: &Path,
     expected_sha256: &str,
+    progress: &DownloadProgress,
 ) -> Result<()> {
     let part_path = destination.with_extension(format!(
         "{}.part",
@@ -672,6 +673,7 @@ fn store_verified_package(
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     let mut downloaded = 0_u64;
+    progress.start(asset.size);
     loop {
         let read = match response.read(&mut buffer) {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -688,6 +690,7 @@ fn store_verified_package(
         file.write_all(&buffer[..read])
             .with_context(|| format!("write update package {}", part_path.display()))?;
         hasher.update(&buffer[..read]);
+        progress.received(downloaded);
     }
     file.sync_all()
         .with_context(|| format!("flush update package {}", part_path.display()))?;
@@ -805,7 +808,7 @@ fn remove_file_if_exists(path: &Path) -> Result<()> {
 }
 
 fn build_github_client(download: bool, proxy: &UpdateProxy) -> Result<Client> {
-    let builder = Client::builder(GITHUB_API_HOST)
+    let builder = crate::http::client_builder(GITHUB_API_HOST)
         .client_name(if download {
             "spotlit-update-download"
         } else {
@@ -1417,6 +1420,7 @@ mod tests {
                 &asset(1, "update.deb", size),
                 &destination,
                 &digest,
+                &Default::default(),
             );
             assert!(result.is_err());
             assert!(!partial.exists());
@@ -1441,15 +1445,18 @@ mod tests {
         let destination = directory.0.join("update.deb");
         let partial = destination.with_extension("deb.part");
         fs::write(&destination, b"previous").unwrap();
+        let progress = super::DownloadProgress::default();
         assert!(
             super::store_verified_package(
                 &mut FailingReader(false),
                 &asset(1, "update.deb", 2),
                 &destination,
-                &"0".repeat(64)
+                &"0".repeat(64),
+                &progress
             )
             .is_err()
         );
+        assert_eq!(progress.sample().unwrap().percent, 50);
         assert!(!partial.exists());
         assert_eq!(fs::read(&destination).unwrap(), b"previous");
 
@@ -1461,7 +1468,8 @@ mod tests {
                 &mut std::io::Cursor::new(b"verified"),
                 &asset(1, "update.deb", 8),
                 &destination,
-                &digest
+                &digest,
+                &Default::default()
             )
             .is_err()
         );
@@ -1487,14 +1495,18 @@ mod tests {
         let contents = b"verified";
         let digest = bytes_to_lower_hex(Sha256::digest(contents).as_ref());
         let mut reader = InterruptedOnce(std::io::Cursor::new(contents), false);
+        let progress = super::DownloadProgress::default();
+        assert!(progress.sample().is_none());
         super::store_verified_package(
             &mut reader,
             &asset(1, "update.deb", 8),
             &destination,
             &digest,
+            &progress,
         )
         .unwrap();
         assert_eq!(fs::read(&destination).unwrap(), contents);
+        assert_eq!(progress.sample().unwrap().percent, 100);
         assert!(!destination.with_extension("deb.part").exists());
     }
 

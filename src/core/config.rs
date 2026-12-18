@@ -19,6 +19,7 @@ pub struct AppConfig {
     pub auto_sync_lock_screen: bool,
     #[serde(alias = "lock_screen_source")]
     pub wallpaper_source: WallpaperSource,
+    pub bing_history_days: u16,
     pub bing_quality: BingQuality,
     pub caption_language: CaptionLanguage,
     pub sync_interval_minutes: u32,
@@ -38,6 +39,7 @@ impl Default for AppConfig {
         Self {
             auto_sync_lock_screen: false,
             wallpaper_source: WallpaperSource::default(),
+            bing_history_days: 7,
             bing_quality: BingQuality::Auto,
             caption_language: CaptionLanguage::Original,
             sync_interval_minutes: 30,
@@ -54,6 +56,9 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn normalized(mut self) -> Self {
+        if !matches!(self.bing_history_days, 7 | 30 | 100) {
+            self.bing_history_days = 7;
+        }
         self.sync_interval_minutes = match self.sync_interval_minutes {
             0 => Self::default().sync_interval_minutes,
             minutes => minutes.min(1440),

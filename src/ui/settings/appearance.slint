@@ -1,0 +1,149 @@
+import { UiTheme } from "../models.slint";
+import { Button, MetricRow, SettingRow, SettingsSection, ToggleRow } from "../foundation.slint";
+import { ChoiceSegments, LanguageChoice } from "controls.slint";
+
+export component AppearancePage inherits VerticalLayout {
+  in property <length> page-width: 460px;
+  in property <bool> dark-theme: false;
+  in property <bool> controls-enabled: true;
+  in-out property <bool> show-diagnostics: false;
+  in property <bool> diagnostics-enabled: false;
+  in property <bool> start-at-login-enabled: false;
+  in property <bool> keep-running-in-background-enabled: true;
+  in property <string> language-code: "system";
+  in property <UiTheme> theme: UiTheme.system;
+  in property <string> diagnostics-startup: "-";
+  in property <string> diagnostics-first-scan: "-";
+  in property <string> diagnostics-first-snapshot: "-";
+  in property <string> diagnostics-current-preview: "-";
+  in property <string> diagnostics-thumbnails: "-";
+  callback start-at-login-changed(bool);
+  callback keep-running-in-background-changed(bool);
+  callback language-selected(string);
+  callback theme-selected(string);
+
+  width: root.page-width;
+  spacing: 16px;
+
+  SettingsSection {
+    width: root.page-width;
+    title: @tr("Appearance and language");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Theme");
+      dark-theme: root.dark-theme;
+
+      ChoiceSegments {
+        label: @tr("Theme");
+        options: [@tr("System"), @tr("Light"), @tr("Dark")];
+        current-index: root.theme == UiTheme.light ? 1 : root.theme == UiTheme.dark ? 2 : 0;
+        enabled: root.controls-enabled;
+        dark-theme: root.dark-theme;
+        chosen(index) => { root.theme-selected(index == 0 ? "system" : index == 1 ? "light" : "dark"); }
+      }
+    }
+
+    SettingRow {
+      label: @tr("Interface language");
+      dark-theme: root.dark-theme;
+
+      LanguageChoice {
+        accessible-id: "interface-language";
+        accessible-label: @tr("Interface language");
+        enabled: root.controls-enabled;
+        default-code: "system";
+        default-label: @tr("System");
+        language-code: root.language-code;
+        language-chosen(code) => { root.language-selected(code); }
+      }
+    }
+  }
+
+  SettingsSection {
+    width: root.page-width;
+    title: @tr("Startup and background");
+    dark-theme: root.dark-theme;
+
+    ToggleRow {
+      accessible-id: "start-at-login";
+      checked: root.start-at-login-enabled;
+      text: @tr("Start at login");
+      enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.start-at-login-changed(enabled);
+      }
+    }
+
+    ToggleRow {
+      checked: root.keep-running-in-background-enabled;
+      text: @tr("Keep running in background");
+      enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.keep-running-in-background-changed(enabled);
+      }
+    }
+  }
+
+  if root.diagnostics-enabled: SettingsSection {
+    width: root.page-width;
+    title: @tr("Diagnostics");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Performance");
+      dark-theme: root.dark-theme;
+
+      Button {
+        accessible-id: "diagnostics-toggle";
+        text: @tr("Metrics");
+        assistive-label: @tr("Diagnostics Metrics");
+        selected: root.show-diagnostics;
+        checkable: true;
+        enabled: root.controls-enabled;
+        dark-theme: root.dark-theme;
+        width: 86px;
+        clicked => {
+          root.show-diagnostics = !root.show-diagnostics;
+        }
+      }
+    }
+
+    if root.show-diagnostics: VerticalLayout {
+      width: root.page-width;
+      spacing: 2px;
+
+      MetricRow {
+        label: @tr("Startup");
+        value: root.diagnostics-startup;
+        dark-theme: root.dark-theme;
+      }
+
+      MetricRow {
+        label: @tr("First Scan");
+        value: root.diagnostics-first-scan;
+        dark-theme: root.dark-theme;
+      }
+
+      MetricRow {
+        label: @tr("First Snapshot");
+        value: root.diagnostics-first-snapshot;
+        dark-theme: root.dark-theme;
+      }
+
+      MetricRow {
+        label: @tr("Main Preview");
+        value: root.diagnostics-current-preview;
+        dark-theme: root.dark-theme;
+      }
+
+      MetricRow {
+        label: @tr("Thumbnails");
+        value: root.diagnostics-thumbnails;
+        dark-theme: root.dark-theme;
+      }
+    }
+  }
+}

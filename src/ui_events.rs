@@ -1,4 +1,8 @@
+mod thumbnail_loader;
+use thumbnail_loader::ListThumbnailLoader;
+
 use std::{
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, OnceLock,
@@ -17,14 +21,11 @@ use crate::{
     command::Command,
     diagnostics::{self, Metric},
     image_cache,
-    preview_image::{DecodedPreviewImage, decode_display_image, decode_thumbnail_image},
+    preview_image::{DecodedPreviewImage, decode_display_image},
     worker::{CommandFailure, SettingsSnapshot, WorkerEvent},
 };
 
 const IMAGE_THREAD_STACK_SIZE: usize = 512 * 1024;
-const LIST_THUMBNAIL_BATCH_SIZE: usize = 6;
-const LIST_THUMBNAIL_BATCH_GAP: Duration = Duration::from_millis(16);
-const LIST_THUMBNAIL_LIMIT: usize = image_cache::LIST_THUMBNAIL_CACHE_LIMIT;
 const IMAGE_RESULT_RETRY_DELAY: Duration = Duration::from_millis(32);
 const IMAGE_RESULT_RETRIES: u8 = 8;
 const WORKER_EVENT_APPLY_RETRY_DELAY: Duration = Duration::from_millis(32);
@@ -103,44 +104,6 @@ struct CurrentPreviewRequestKey {
     path_text: String,
 }
 
-#[derive(Clone)]
-struct ListThumbnailLoader {
-    state: Arc<ListThumbnailLoaderState>,
-}
-
-struct ListThumbnailLoaderState {
-    pending: Mutex<Option<ListThumbnailLoad>>,
-    active_request: Mutex<Option<ListThumbnailRequestKey>>,
-    changed: Condvar,
-    generation: AtomicU64,
-}
-
-struct ListThumbnailLoad {
-    ui: Weak<MainWindow>,
-    requests: Vec<ImageLoadRequest>,
-    key: ListThumbnailRequestKey,
-    generation: u64,
-}
-
-#[derive(Clone, Eq, PartialEq)]
-struct ListThumbnailRequestKey {
-    requests: Vec<ListThumbnailRequestKeyItem>,
-}
-
-#[derive(Clone, Eq, PartialEq)]
-struct ListThumbnailRequestKeyItem {
-    id: String,
-    path_text: String,
-    row: Option<usize>,
-}
-
-struct LoadedThumbnail {
-    id: String,
-    preview_path: String,
-    row: Option<usize>,
-    image: DecodedPreviewImage,
-}
-
 struct ReadyThumbnail {
     id: String,
     preview_path: String,
@@ -163,13 +126,9 @@ struct ThumbnailWork {
     requests: Vec<ImageLoadRequest>,
 }
 
-struct ThumbnailDecodeGroup {
-    path: PathBuf,
-    requests: Vec<ImageLoadRequest>,
-}
-
 pub(crate) enum PreparedWorkerEvent {
     AutoSyncIdle,
+    ConfirmHistoryLimit { limit: u16, count: usize },
     ConfigUpdated(String, SettingsSnapshot),
     OpenedPath(String),
     Snapshot(Arc<PreparedSnapshot>),
@@ -199,6 +158,7 @@ impl PreparedWorkerEvent {
             | Self::FavoriteUpdated(_, snapshot)
             | Self::SettingsUpdated(_, snapshot) => Some(snapshot.config.language),
             Self::AutoSyncIdle
+            | Self::ConfirmHistoryLimit { .. }
             | Self::OpenedPath(_)
             | Self::SnapshotUnchanged
             | Self::Failed(_) => None,
@@ -305,119 +265,12 @@ impl CurrentPreviewRequestKey {
     }
 }
 
-impl ListThumbnailLoader {
-    fn start() -> Self {
-        let state = Arc::new(ListThumbnailLoaderState {
-            pending: Mutex::new(None),
-            active_request: Mutex::new(None),
-            changed: Condvar::new(),
-            generation: AtomicU64::new(0),
-        });
-
-        let loader_state = Arc::clone(&state);
-        if let Err(error) = thread::Builder::new()
-            .name("spotlit-list-thumbnail-loader".to_string())
-            .stack_size(IMAGE_THREAD_STACK_SIZE)
-            .spawn(move || {
-                crate::platform::enter_background_thread_mode();
-                run_list_thumbnail_loader(loader_state);
-            })
-        {
-            tracing::warn!(%error, "failed to spawn list thumbnail loader");
-        }
-
-        Self { state }
-    }
-
-    fn queue(&self, ui: Weak<MainWindow>, requests: Vec<ImageLoadRequest>) {
-        if requests.is_empty() {
-            return;
-        }
-
-        let key = ListThumbnailRequestKey::from_requests(&requests);
-        if self.remember_request(key.clone()) {
-            return;
-        }
-
-        let generation = self.state.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let load = ListThumbnailLoad {
-            ui,
-            requests,
-            key,
-            generation,
-        };
-
-        match self.state.pending.lock() {
-            Ok(mut pending) => {
-                *pending = Some(load);
-                self.state.changed.notify_one();
-            }
-            Err(error) => {
-                tracing::warn!(%error, "list thumbnail loader queue was poisoned");
-            }
-        }
-    }
-
-    fn remember_request(&self, key: ListThumbnailRequestKey) -> bool {
-        match self.state.active_request.lock() {
-            Ok(mut active_request) => {
-                if active_request.as_ref() == Some(&key) {
-                    return true;
-                }
-
-                *active_request = Some(key);
-                false
-            }
-            Err(error) => {
-                tracing::warn!(%error, "list thumbnail request cache was poisoned");
-                false
-            }
-        }
-    }
-
-    fn cancel_pending(&self) {
-        self.state.generation.fetch_add(1, Ordering::AcqRel);
-
-        match self.state.pending.lock() {
-            Ok(mut pending) => {
-                *pending = None;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "list thumbnail loader queue was poisoned");
-            }
-        }
-
-        match self.state.active_request.lock() {
-            Ok(mut active_request) => {
-                *active_request = None;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "list thumbnail request cache was poisoned");
-            }
-        }
-
-        self.state.changed.notify_all();
-    }
-}
-
-impl ListThumbnailRequestKey {
-    fn from_requests(requests: &[ImageLoadRequest]) -> Self {
-        Self {
-            requests: requests
-                .iter()
-                .map(|request| ListThumbnailRequestKeyItem {
-                    id: request.id.clone(),
-                    path_text: request.path_text.clone(),
-                    row: request.row,
-                })
-                .collect(),
-        }
-    }
-}
-
 pub(crate) fn prepare_worker_event(event: WorkerEvent) -> PreparedWorkerEvent {
     match event {
         WorkerEvent::AutoSyncIdle => PreparedWorkerEvent::AutoSyncIdle,
+        WorkerEvent::ConfirmHistoryLimit { limit, count } => {
+            PreparedWorkerEvent::ConfirmHistoryLimit { limit, count }
+        }
         WorkerEvent::ConfigUpdated(message, settings) => {
             PreparedWorkerEvent::ConfigUpdated(message, settings)
         }
@@ -487,6 +340,14 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
     let has_snapshot = event.has_snapshot();
     match event {
         PreparedWorkerEvent::AutoSyncIdle => {}
+        PreparedWorkerEvent::ConfirmHistoryLimit { limit, count } => {
+            app.set_settings_save_pending(false);
+            app.invoke_settings_feedback_cleared();
+            app.set_history_change(crate::HistoryLimitChange {
+                limit: limit.into(),
+                count: i32::try_from(count).unwrap_or(i32::MAX),
+            });
+        }
         PreparedWorkerEvent::ConfigUpdated(message, settings) => {
             tracing::debug!(%message, "worker updated configuration");
             crate::bridge::apply_settings(app, settings);
@@ -549,6 +410,10 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
         PreparedWorkerEvent::SettingsUpdated(message, snapshot) => {
             tracing::debug!(%message, "worker updated settings");
             crate::bridge::apply_prepared_snapshot(app, &snapshot);
+            let message = message
+                .strip_prefix("Imported ")
+                .and_then(|id| snapshot.wallpapers.iter().find(|item| item.id == id))
+                .map_or(message, |item| format!("Imported {}", item.title));
             clear_import_pending_after_settings_update(app, &message);
             clear_clean_cache_pending_after_settings_update(app, &message);
             clear_removing_wallpaper_after_settings_update(app, &message);
@@ -696,7 +561,11 @@ fn clear_hidden_settings_feedback(app: &MainWindow) {
 }
 
 fn is_settings_context_update(message: &str) -> bool {
-    message.starts_with("Cache cleaned:") || message.starts_with("History limit saved")
+    is_cleanup_result(message) || message.starts_with("History limit saved")
+}
+
+fn is_cleanup_result(message: &str) -> bool {
+    message.starts_with("Cache cleaned:") || message == "Library changed. Review cleanup again."
 }
 
 fn clear_import_pending_after_opened_path(app: &MainWindow, message: &str) {
@@ -737,7 +606,7 @@ fn clear_import_pending_after_settings_update(app: &MainWindow, message: &str) {
 }
 
 fn clear_clean_cache_pending_after_settings_update(app: &MainWindow, message: &str) {
-    if message.starts_with("Cache cleaned:") {
+    if is_cleanup_result(message) {
         app.set_clean_cache_pending(false);
     }
 }
@@ -800,7 +669,7 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
             app.set_sync_pending(false);
             app.set_sync_pending_id("".into());
         }
-        Command::CleanCache => app.set_clean_cache_pending(false),
+        Command::CleanCache { .. } => app.set_clean_cache_pending(false),
         Command::SetFavorite { id, favorite } => {
             clear_favorite_pending(app, id);
             crate::bridge::apply_favorite_optimistic(app, id, !*favorite);
@@ -821,10 +690,11 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
         Command::SetAutoSync(_)
         | Command::SetAutomaticUpdateChecks(_)
         | Command::SetUpdateProxy { .. }
-        | Command::SetHistoryLimit(_)
+        | Command::SetHistoryLimit { .. }
         | Command::SetKeepRunningInBackground(_)
         | Command::SetLanguage(_)
         | Command::SetCaptionLanguage(_)
+        | Command::SetBingHistoryDays(_)
         | Command::SetBingQuality(_)
         | Command::SetWallpaperSource(_)
         | Command::SetStartAtLogin(_)
@@ -876,7 +746,7 @@ fn show_command_failure_feedback(app: &MainWindow, command: &Command, message: &
 fn command_belongs_to_settings_context(command: &Command) -> bool {
     matches!(
         command,
-        Command::CleanCache
+        Command::CleanCache { .. }
             | Command::OpenDataFolder
             | Command::OpenFavoritesFolder
             | Command::OpenLogsFolder
@@ -885,7 +755,7 @@ fn command_belongs_to_settings_context(command: &Command) -> bool {
             | Command::SetAutomaticUpdateChecks(_)
             | Command::SetUpdateProxy { .. }
             | Command::InstallLockScreenIntegration
-            | Command::SetHistoryLimit(_)
+            | Command::SetHistoryLimit { .. }
             | Command::SetKeepRunningInBackground(_)
             | Command::SetLanguage(_)
             | Command::SetLockScreenBlurMode(_)
@@ -893,6 +763,7 @@ fn command_belongs_to_settings_context(command: &Command) -> bool {
             | Command::SetLockScreenWallpaperInfo(_)
             | Command::SetLockScreenIntegrationEnabled(_)
             | Command::SetCaptionLanguage(_)
+            | Command::SetBingHistoryDays(_)
             | Command::SetBingQuality(_)
             | Command::SetWallpaperSource(_)
             | Command::SetStartAtLogin(_)
@@ -979,16 +850,36 @@ fn current_preview_loader() -> &'static CurrentPreviewLoader {
     CURRENT_PREVIEW_LOADER.get_or_init(CurrentPreviewLoader::start)
 }
 
-fn request_list_thumbnails(app: &MainWindow) {
-    let work = if app.get_favorites_only_enabled() {
-        list_thumbnail_work(&app.get_favorite_wallpapers())
-    } else {
-        list_thumbnail_work(&app.get_wallpapers())
-    };
+pub(crate) fn thumbnail_viewport_changed(app: &MainWindow, previous: &crate::LibraryViewport) {
+    if !window_accepts_image_work(app) {
+        return;
+    }
+    request_list_thumbnails_in_direction(app, app.get_library_viewport().first < previous.first);
+}
 
+fn request_list_thumbnails(app: &MainWindow) {
+    request_list_thumbnails_in_direction(app, false);
+}
+
+fn request_list_thumbnails_in_direction(app: &MainWindow, upwards: bool) {
+    let model = app.get_library_items();
+    let viewport = app.get_library_viewport();
+    let len = model.row_count();
+    image_cache::pin_visible_thumbnails(
+        viewport
+            .visible_rows(len)
+            .filter_map(|row| {
+                let item = model.row_data(row)?;
+                (!item.preview_path.is_empty()).then(|| item.preview_path.to_string())
+            })
+            .collect(),
+    );
+    let work = list_thumbnail_work(&model, viewport.thumbnail_rows(len, upwards));
     apply_ready_thumbnail_batch(app, work.ready);
     if !work.requests.is_empty() {
         list_thumbnail_loader().queue(app.as_weak(), work.requests);
+    } else if let Some(loader) = LIST_THUMBNAIL_LOADER.get() {
+        loader.queue(app.as_weak(), Vec::new());
     }
 }
 
@@ -996,24 +887,25 @@ fn list_thumbnail_loader() -> &'static ListThumbnailLoader {
     LIST_THUMBNAIL_LOADER.get_or_init(ListThumbnailLoader::start)
 }
 
-fn list_thumbnail_work(model: &ModelRc<WallpaperItem>) -> ThumbnailWork {
-    let row_count = model.row_count().min(LIST_THUMBNAIL_LIMIT);
+fn list_thumbnail_work(
+    model: &ModelRc<WallpaperItem>,
+    rows: impl IntoIterator<Item = usize>,
+) -> ThumbnailWork {
     let mut ready = Vec::new();
     let mut requests = Vec::new();
 
-    for row in 0..row_count {
+    for row in rows {
         let Some(item) = model.row_data(row) else {
             continue;
         };
 
-        if item.thumbnail_ready || item.preview_path.is_empty() {
+        if item.preview_path.is_empty() {
             continue;
         }
-
-        if let Some(image) =
-            image_cache::list_thumbnail(item.id.as_str(), item.preview_path.as_str())
-                .or_else(|| image_cache::list_thumbnail_by_path(item.preview_path.as_str()))
-        {
+        if let Some(image) = image_cache::list_thumbnail(item.preview_path.as_str()) {
+            if item.thumbnail_ready {
+                continue;
+            }
             ready.push(ReadyThumbnail {
                 id: item.id.to_string(),
                 preview_path: item.preview_path.to_string(),
@@ -1163,7 +1055,8 @@ fn post_current_preview(
 
         if let (Some(thumbnail), Some(list_thumbnail_path)) = (thumbnail, list_thumbnail_path) {
             let thumbnail = thumbnail.into_slint_image();
-            image_cache::remember_list_thumbnail(&id, &list_thumbnail_path, &thumbnail);
+            let (thumbnail, evicted) =
+                image_cache::remember_list_thumbnail(&list_thumbnail_path, thumbnail);
             apply_ready_thumbnail(
                 &app,
                 ReadyThumbnail {
@@ -1173,6 +1066,7 @@ fn post_current_preview(
                     image: thumbnail,
                 },
             );
+            release_evicted_thumbnails(&app, &evicted);
         }
 
         let selected = app.get_selected_wallpaper();
@@ -1206,177 +1100,63 @@ fn clear_current_preview_request(
     }
 }
 
-fn run_list_thumbnail_loader(state: Arc<ListThumbnailLoaderState>) {
-    loop {
-        let mut pending = match state.pending.lock() {
-            Ok(pending) => pending,
-            Err(error) => {
-                tracing::warn!(%error, "list thumbnail loader queue was poisoned");
-                return;
-            }
-        };
-
-        while pending.is_none() {
-            pending = match state.changed.wait(pending) {
-                Ok(pending) => pending,
-                Err(error) => {
-                    tracing::warn!(%error, "list thumbnail loader wait failed");
-                    return;
-                }
-            };
-        }
-
-        let Some(load) = pending.take() else {
+fn apply_decoded_thumbnails(
+    app: &MainWindow,
+    decoded: Vec<(Vec<ImageLoadRequest>, DecodedPreviewImage)>,
+) {
+    let mut evicted = Vec::new();
+    for (requests, decoded) in decoded {
+        let Some(first) = requests.first() else {
             continue;
         };
-        drop(pending);
-
-        if state.generation.load(Ordering::Acquire) != load.generation {
-            clear_active_list_thumbnail_request(&state, &load.key);
-            continue;
+        let (image, dropped) =
+            image_cache::remember_list_thumbnail(&first.path_text, decoded.into_slint_image());
+        evicted.extend(dropped);
+        for request in requests {
+            apply_ready_thumbnail(
+                app,
+                ReadyThumbnail {
+                    id: request.id,
+                    preview_path: request.path_text,
+                    row: request.row,
+                    image: image.clone(),
+                },
+            );
         }
+    }
+    release_evicted_thumbnails(app, &evicted);
+}
 
-        let started_at = Instant::now();
-        let mut chunks = load.requests.chunks(LIST_THUMBNAIL_BATCH_SIZE).peekable();
-        while let Some(chunk) = chunks.next() {
-            if state.generation.load(Ordering::Acquire) != load.generation {
-                break;
-            }
-
-            let thumbnails = thumbnail_decode_groups(chunk)
-                .into_iter()
-                .filter_map(|group| {
-                    let image = decode_thumbnail_image(&group.path)?;
-                    Some(
-                        group
-                            .requests
-                            .into_iter()
-                            .map(|request| LoadedThumbnail {
-                                id: request.id,
-                                preview_path: request.path_text,
-                                row: request.row,
-                                image: image.clone(),
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .flatten()
-                .collect::<Vec<_>>();
-
-            if thumbnails.is_empty() {
-                continue;
-            }
-
-            if state.generation.load(Ordering::Acquire) != load.generation {
-                break;
-            }
-
-            let loader_state = Arc::clone(&state);
-            let ui = load.ui.clone();
-            let generation = load.generation;
-            if let Err(error) = slint::invoke_from_event_loop(move || {
-                if loader_state.generation.load(Ordering::Acquire) != generation {
-                    return;
-                }
-
-                let Some(app) = ui.upgrade() else {
-                    return;
-                };
-                if !window_accepts_image_work(&app) {
-                    return;
-                }
-
-                apply_thumbnail_batch(&app, thumbnails);
-            }) {
-                tracing::warn!(%error, "failed to queue list thumbnails on UI event loop");
-            }
-
-            if chunks.peek().is_some()
-                && state.generation.load(Ordering::Acquire) == load.generation
+fn release_evicted_thumbnails(app: &MainWindow, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let removed: std::collections::HashSet<_> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| image_cache::peek_list_thumbnail(p).is_none())
+        .collect();
+    let clear = |item: &mut WallpaperItem| {
+        if item.thumbnail_ready && removed.contains(item.preview_path.as_str()) {
+            item.thumbnail = Default::default();
+            item.thumbnail_ready = false;
+            true
+        } else {
+            false
+        }
+    };
+    for model in [app.get_wallpapers(), app.get_favorite_wallpapers()] {
+        for row in 0..model.row_count() {
+            if let Some(mut item) = model.row_data(row)
+                && clear(&mut item)
             {
-                thread::sleep(LIST_THUMBNAIL_BATCH_GAP);
+                model.set_row_data(row, item);
             }
         }
-
-        diagnostics::record(Metric::Thumbnails, started_at.elapsed());
-        post_thumbnail_diagnostics(state.clone(), load.ui.clone(), load.generation);
-        clear_active_list_thumbnail_request(&state, &load.key);
     }
-}
-
-fn thumbnail_decode_groups(requests: &[ImageLoadRequest]) -> Vec<ThumbnailDecodeGroup> {
-    let mut groups: Vec<ThumbnailDecodeGroup> = Vec::new();
-
-    for request in requests {
-        if let Some(group) = groups.iter_mut().find(|group| group.path == request.path) {
-            group.requests.push(request.clone());
-            continue;
-        }
-
-        groups.push(ThumbnailDecodeGroup {
-            path: request.path.clone(),
-            requests: vec![request.clone()],
-        });
-    }
-
-    groups
-}
-
-fn post_thumbnail_diagnostics(
-    loader_state: Arc<ListThumbnailLoaderState>,
-    ui: Weak<MainWindow>,
-    generation: u64,
-) {
-    if let Err(error) = slint::invoke_from_event_loop(move || {
-        if loader_state.generation.load(Ordering::Acquire) != generation {
-            return;
-        }
-
-        let Some(app) = ui.upgrade() else {
-            return;
-        };
-
-        diagnostics::apply_to_ui(&app);
-    }) {
-        tracing::warn!(%error, "failed to queue thumbnail diagnostics on UI event loop");
-    }
-}
-
-fn clear_active_list_thumbnail_request(
-    state: &ListThumbnailLoaderState,
-    key: &ListThumbnailRequestKey,
-) {
-    match state.active_request.lock() {
-        Ok(mut active_request) => {
-            if active_request.as_ref() == Some(key) {
-                *active_request = None;
-            }
-        }
-        Err(error) => {
-            tracing::warn!(%error, "list thumbnail request cache was poisoned");
-        }
-    }
-}
-
-fn apply_thumbnail_batch(app: &MainWindow, thumbnails: Vec<LoadedThumbnail>) {
-    for thumbnail in thumbnails {
-        let LoadedThumbnail {
-            id,
-            preview_path,
-            row,
-            image,
-        } = thumbnail;
-        let image = image.into_slint_image();
-        image_cache::remember_list_thumbnail(&id, &preview_path, &image);
-        apply_ready_thumbnail(
-            app,
-            ReadyThumbnail {
-                id,
-                preview_path,
-                row,
-                image,
-            },
-        );
+    let mut selected = app.get_selected_wallpaper();
+    if clear(&mut selected) {
+        app.set_selected_wallpaper(selected);
     }
 }
 
@@ -1398,12 +1178,11 @@ fn apply_ready_thumbnail(app: &MainWindow, thumbnail: ReadyThumbnail) {
         preview_path: &preview_path,
         row,
     };
-    let visible_model = if app.get_favorites_only_enabled() {
-        app.get_favorite_wallpapers()
-    } else {
-        app.get_wallpapers()
-    };
-    update_visible_model_thumbnail(&visible_model, thumbnail, &image);
+    let visible_model = app.get_library_items();
+    let rows = app
+        .get_library_viewport()
+        .visible_rows(visible_model.row_count());
+    update_visible_model_thumbnail(&visible_model, rows, thumbnail, &image);
     update_selected_thumbnail(app, thumbnail, &image);
     update_current_thumbnail_placeholder(app, thumbnail, &image);
 }
@@ -1417,6 +1196,7 @@ struct LoadedThumbnailRef<'a> {
 
 fn update_visible_model_thumbnail(
     model: &ModelRc<WallpaperItem>,
+    rows: Range<usize>,
     thumbnail: LoadedThumbnailRef<'_>,
     image: &slint::Image,
 ) {
@@ -1426,7 +1206,7 @@ fn update_visible_model_thumbnail(
         return;
     }
 
-    for row in 0..model.row_count().min(LIST_THUMBNAIL_LIMIT) {
+    for row in rows {
         if update_model_thumbnail_row(model, row, thumbnail, image) {
             return;
         }
@@ -1536,12 +1316,10 @@ mod tests {
     };
 
     use super::{
-        CurrentPreviewLoader, CurrentPreviewLoaderState, ImageLoadRequest, ListThumbnailLoader,
-        ListThumbnailLoaderState, LoadedThumbnailRef, PreparedWorkerEvent, WallpaperItem,
-        clear_active_list_thumbnail_request, clear_current_preview_request,
+        CurrentPreviewLoader, CurrentPreviewLoaderState, ImageLoadRequest, LoadedThumbnailRef,
+        PreparedWorkerEvent, WallpaperItem, clear_current_preview_request,
         is_settings_save_result_message, list_thumbnail_work, prepare_worker_event,
-        should_defer_snapshot_event, thumbnail_decode_groups, update_item_thumbnail,
-        update_visible_model_thumbnail,
+        should_defer_snapshot_event, update_item_thumbnail, update_visible_model_thumbnail,
     };
 
     #[test]
@@ -1594,6 +1372,7 @@ mod tests {
 
         update_visible_model_thumbnail(
             &model,
+            0..2,
             LoadedThumbnailRef {
                 id: "id",
                 preview_path: "preview.jpg",
@@ -1636,11 +1415,11 @@ mod tests {
     #[test]
     fn cached_thumbnail_is_returned_without_decode_request() {
         let image = test_image();
-        image_cache::remember_list_thumbnail("cached-id", "cached-preview.jpg", &image);
+        image_cache::remember_list_thumbnail("cached-preview.jpg", image);
         let item = wallpaper_item_with_preview("cached-id", "cached-preview.jpg");
         let model = ModelRc::new(VecModel::from(vec![item]));
 
-        let work = list_thumbnail_work(&model);
+        let work = list_thumbnail_work(&model, 0..1);
 
         assert_eq!(work.ready.len(), 1);
         assert!(work.requests.is_empty());
@@ -1651,41 +1430,100 @@ mod tests {
         let item = wallpaper_item_with_preview("missing-id", "missing-preview.jpg");
         let model = ModelRc::new(VecModel::from(vec![item]));
 
-        let work = list_thumbnail_work(&model);
+        let work = list_thumbnail_work(&model, 0..1);
 
         assert!(work.ready.is_empty());
         assert_eq!(work.requests.len(), 1);
     }
 
     #[test]
-    fn duplicate_thumbnail_request_is_suppressed_while_active() {
-        let loader = test_list_thumbnail_loader();
-        let key = list_thumbnail_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        assert!(loader.remember_request(key));
+    fn a_scrolled_thumbnail_request_loads_only_nearby_rows() {
+        let model = ModelRc::new(VecModel::from(
+            (0..100)
+                .map(|i| wallpaper_item_with_preview(&format!("scroll-{i}"), &format!("{i}.jpg")))
+                .collect::<Vec<_>>(),
+        ));
+        let rows = crate::LibraryViewport {
+            first: 67,
+            count: 6,
+        }
+        .thumbnail_rows(model.row_count(), false);
+        let work = list_thumbnail_work(&model, rows);
+        assert_eq!(
+            work.requests
+                .iter()
+                .filter_map(|r| r.row)
+                .collect::<Vec<_>>(),
+            (67..79).collect::<Vec<_>>()
+        );
+        let upwards = crate::LibraryViewport {
+            first: 67,
+            count: 6,
+        }
+        .thumbnail_rows(model.row_count(), true)
+        .collect::<Vec<_>>();
+        assert_eq!(upwards, [67, 68, 69, 70, 71, 72, 66, 65, 64, 63, 62, 61]);
     }
 
     #[test]
-    fn clearing_thumbnail_request_allows_same_request_again() {
-        let loader = test_list_thumbnail_loader();
-        let key = list_thumbnail_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        clear_active_list_thumbnail_request(&loader.state, &key);
-
-        assert!(!loader.remember_request(key));
-    }
-
-    #[test]
-    fn canceling_thumbnail_loader_allows_same_request_again() {
-        let loader = test_list_thumbnail_loader();
-        let key = list_thumbnail_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        loader.cancel_pending();
-
-        assert!(!loader.remember_request(key));
+    fn revisiting_a_hundred_wallpapers_and_switching_to_favorites_needs_no_decoding() {
+        image_cache::release_decoded_images();
+        let items = (0..100)
+            .map(|i| wallpaper_item_with_preview(&format!("trip-{i}"), &format!("trip-{i}.jpg")))
+            .collect::<Vec<_>>();
+        let favorites = ModelRc::new(VecModel::from(
+            items.iter().step_by(4).cloned().collect::<Vec<_>>(),
+        ));
+        let library = ModelRc::new(VecModel::from(items));
+        let visit = |model: &ModelRc<WallpaperItem>, first, upwards| {
+            let viewport = crate::LibraryViewport { first, count: 8 };
+            let work =
+                list_thumbnail_work(model, viewport.thumbnail_rows(model.row_count(), upwards));
+            let misses = work.requests.len();
+            for request in work.requests {
+                let image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(176, 104));
+                let (image, evicted) =
+                    image_cache::remember_list_thumbnail(&request.path_text, image);
+                assert!(evicted.is_empty());
+                update_visible_model_thumbnail(
+                    model,
+                    viewport.visible_rows(model.row_count()),
+                    LoadedThumbnailRef {
+                        id: &request.id,
+                        preview_path: &request.path_text,
+                        row: request.row,
+                    },
+                    &image,
+                );
+            }
+            for hit in work.ready {
+                update_visible_model_thumbnail(
+                    model,
+                    viewport.visible_rows(model.row_count()),
+                    LoadedThumbnailRef {
+                        id: &hit.id,
+                        preview_path: &hit.preview_path,
+                        row: hit.row,
+                    },
+                    &hit.image,
+                );
+            }
+            misses
+        };
+        assert_eq!(
+            (0..100).map(|i| visit(&library, i, false)).sum::<usize>(),
+            100
+        );
+        assert!(library.iter().all(|item| item.thumbnail_ready));
+        for i in (0..100).rev() {
+            assert_eq!(visit(&library, i, true), 0);
+        }
+        for i in 0..25 {
+            assert_eq!(visit(&favorites, i, false), 0);
+        }
+        assert!(favorites.iter().all(|item| item.thumbnail_ready));
+        image_cache::release_decoded_images();
+        assert!(!list_thumbnail_work(&library, 0..8).requests.is_empty());
     }
 
     #[test]
@@ -1735,6 +1573,7 @@ mod tests {
     fn worker_snapshot_is_prepared_before_it_reaches_the_ui_loop() {
         let event = prepare_worker_event(WorkerEvent::Snapshot(Snapshot {
             last_applied: None,
+            current_is_daily: false,
             current: None,
             wallpapers: Vec::new(),
             config: AppConfig::default(),
@@ -1751,19 +1590,6 @@ mod tests {
         assert_eq!(snapshot.system_theme, SystemTheme::Dark);
     }
 
-    #[test]
-    fn thumbnail_decode_groups_share_duplicate_paths() {
-        let groups = thumbnail_decode_groups(&[
-            thumbnail_request("first", "shared.jpg", 0),
-            thumbnail_request("second", "shared.jpg", 1),
-            thumbnail_request("third", "unique.jpg", 2),
-        ]);
-
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].requests.len(), 2);
-        assert_eq!(groups[1].requests.len(), 1);
-    }
-
     fn wallpaper_item(id: &str) -> WallpaperItem {
         wallpaper_item_with_preview(id, "preview.jpg")
     }
@@ -1772,6 +1598,8 @@ mod tests {
         WallpaperItem {
             id: id.into(),
             title: "Title".into(),
+            list_subtitle: "1920×1080 · 2026-12-01".into(),
+            search_text: Default::default(),
             details: "Details".into(),
             caption: "".into(),
             image_path: "image.jpg".into(),
@@ -1780,17 +1608,6 @@ mod tests {
             thumbnail: Image::default(),
             thumbnail_ready: false,
             favorite: false,
-        }
-    }
-
-    fn test_list_thumbnail_loader() -> ListThumbnailLoader {
-        ListThumbnailLoader {
-            state: Arc::new(ListThumbnailLoaderState {
-                pending: Mutex::new(None),
-                active_request: Mutex::new(None),
-                changed: Condvar::new(),
-                generation: AtomicU64::new(0),
-            }),
         }
     }
 
@@ -1805,15 +1622,6 @@ mod tests {
         }
     }
 
-    fn list_thumbnail_request_key(id: &str, path: &str) -> super::ListThumbnailRequestKey {
-        super::ListThumbnailRequestKey::from_requests(&[ImageLoadRequest {
-            id: id.to_string(),
-            path: path.into(),
-            path_text: path.to_string(),
-            row: Some(0),
-        }])
-    }
-
     fn current_preview_request_key(id: &str, path: &str) -> super::CurrentPreviewRequestKey {
         super::CurrentPreviewRequestKey::from_request(&ImageLoadRequest {
             id: id.to_string(),
@@ -1823,7 +1631,7 @@ mod tests {
         })
     }
 
-    fn thumbnail_request(id: &str, path: &str, row: usize) -> ImageLoadRequest {
+    pub(super) fn thumbnail_request(id: &str, path: &str, row: usize) -> ImageLoadRequest {
         ImageLoadRequest {
             id: id.to_string(),
             path: PathBuf::from(path),

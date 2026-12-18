@@ -1,3 +1,4 @@
+pub(crate) mod history;
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
@@ -189,7 +190,7 @@ impl Worker {
     fn try_handle(&self, command: Command) -> WorkerResult<WorkerEvent> {
         match command {
             Command::AutoSyncTick => self.handle_auto_sync_tick(),
-            Command::CleanCache => self.handle_clean_cache(),
+            Command::CleanCache { approved_ids } => self.handle_clean_cache(&approved_ids),
             Command::ExportWallpaper { id } => self.handle_export_wallpaper(WallpaperId::new(id)),
             Command::ImportImage => self.handle_import_image(),
             Command::InstallLockScreenIntegration => self.handle_install_lock_screen_integration(),
@@ -221,7 +222,10 @@ impl Worker {
             Command::SetFavorite { id, favorite } => {
                 self.handle_set_favorite(WallpaperId::new(id), favorite)
             }
-            Command::SetHistoryLimit(limit) => self.handle_set_history_limit(limit),
+            Command::SetHistoryLimit {
+                limit,
+                approved_count,
+            } => self.handle_set_history_limit(limit, approved_count),
             Command::SetKeepRunningInBackground(enabled) => self.update_config(
                 |config| config.keep_running_in_background = enabled,
                 "Background setting saved",
@@ -273,6 +277,9 @@ impl Worker {
                     self.settings_snapshot(core),
                 ))
             }),
+            Command::SetBingHistoryDays(days) => {
+                self.update_config(|config| config.bing_history_days = days, "Settings saved")
+            }
             Command::SetBingQuality(quality) => {
                 self.update_config(|config| config.bing_quality = quality, "Settings saved")
             }
@@ -283,8 +290,18 @@ impl Worker {
         }
     }
 
-    fn handle_clean_cache(&self) -> WorkerResult<WorkerEvent> {
+    fn handle_clean_cache(
+        &self,
+        approved_ids: &[crate::core::WallpaperId],
+    ) -> WorkerResult<WorkerEvent> {
         self.with_core(|core| {
+            // A background refresh can replace items without changing the total.
+            if approved_ids.is_empty() || core.cleanup_candidates() != approved_ids {
+                return Ok(WorkerEvent::SettingsUpdated(
+                    "Library changed. Review cleanup again.".into(),
+                    self.snapshot(core),
+                ));
+            }
             let report = core
                 .trim_unretained_cache()
                 .map_err(WorkerError::operation)?;
@@ -581,11 +598,6 @@ impl Worker {
 
             if maintenance.has_changes() {
                 tracing::info!(
-                    removed_missing_wallpapers = maintenance.removed_missing_wallpapers,
-                    cleared_missing_thumbnails = maintenance.cleared_missing_thumbnails,
-                    cleared_missing_favorites = maintenance.cleared_missing_favorites,
-                    removed_unretained_wallpapers = maintenance.removed_unretained_wallpapers,
-                    normalized_wallpapers = maintenance.normalized_wallpapers,
                     regenerated_thumbnails = maintenance.regenerated_thumbnails,
                     "thumbnail warm-up finished"
                 );
@@ -629,10 +641,25 @@ impl Worker {
         })
     }
 
-    fn handle_set_history_limit(&self, limit: Option<u16>) -> WorkerResult<WorkerEvent> {
+    fn handle_set_history_limit(
+        &self,
+        limit: Option<u16>,
+        approved_count: usize,
+    ) -> WorkerResult<WorkerEvent> {
         self.with_core(|core| {
+            let limit = limit.map(normalized_history_limit);
+            let count = core.history_removal_count(limit);
+            if let Some(limit) = limit
+                && count != 0
+                && count != approved_count
+            {
+                return Ok(WorkerEvent::ConfirmHistoryLimit {
+                    limit: limit.get(),
+                    count,
+                });
+            }
             let mut config = core.config().clone();
-            config.max_history_wallpapers = limit.map(normalized_history_limit);
+            config.max_history_wallpapers = limit;
             core.update_config(config).map_err(WorkerError::operation)?;
             let maintenance = core
                 .enforce_history_limit()
@@ -1029,11 +1056,14 @@ impl Worker {
 
     fn snapshot(&self, core: &SpotlitCore) -> Snapshot {
         let settings = self.settings_snapshot(core);
+        let daily = core.daily_wallpaper();
+        let wallpapers = core.list_wallpapers();
 
         Snapshot {
             last_applied: core.last_applied().cloned(),
-            current: core.current_wallpaper(),
-            wallpapers: core.list_wallpapers(),
+            current_is_daily: daily.is_some(),
+            current: daily.or_else(|| wallpapers.first().cloned()),
+            wallpapers,
             config: settings.config,
             system_theme: settings.system_theme,
             lock_screen_integration: settings.lock_screen_integration,

@@ -27,6 +27,7 @@ pub use engine::SpotlitCore;
 pub use error::{Result, SpotlitError};
 pub use favorite::FavoriteUpdate;
 pub use library::WallpaperLibrary;
+pub(crate) use model::bing_identity;
 pub use model::{
     AppPaths, AppliedWallpaper, DesktopSpotlightCreative, LibraryMaintenanceReport,
     SpotlightMetadata, Wallpaper, WallpaperId,

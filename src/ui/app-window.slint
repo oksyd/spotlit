@@ -1,172 +1,39 @@
-import { WallpaperItem } from "models.slint";
+import { WallpaperItem, UpdateTransfer, ArchiveStatus, LibraryViewport, HistoryLimitChange, LockScreenState, SettingsPage, UpdateAction, UpdateStatus, WallpaperPolicy, UiTheme, BlurPolicy, DisplayPolicy } from "models.slint";
 import { Palette } from "std-widgets.slint";
-import {
-  ActionSeparator,
-  BodyText,
-  Button,
-  EmptyState,
-  FavoriteButton,
-  Heading,
-  LabelText,
-  LibraryHeaderButton,
-  PreviewToolButton,
-  PrimaryActionButton,
-  Rule,
-} from "foundation.slint";
-import { FilterTabs, WallpaperList } from "library.slint";
-import { SettingsModal } from "settings-modal.slint";
+import { LibraryDivider, LibraryPane } from "library-pane.slint";
+import { PreviewPane } from "preview.slint";
+import { SettingsModal } from "settings/modal.slint";
+import { WallpaperPage } from "settings/wallpaper.slint";
+import { StoragePage } from "settings/storage.slint";
+import { AppearancePage } from "settings/appearance.slint";
+import { UpdatesPage } from "settings/updates.slint";
 import { SpotlitTheme } from "theme.slint";
 
-export global I18n {
-  public pure function message(value: string) -> string {
-    if value == "Added to favorites" { return @tr("Added to favorites"); }
-    if value == "Adding favorite" { return @tr("Adding favorite"); }
-    if value == "Applying wallpaper" { return @tr("Applying wallpaper"); }
-    if value == "Auto sync enabled and synced" { return @tr("Auto sync enabled and synced"); }
-    if value == "Background setting saved" { return @tr("Background setting saved"); }
-    if value == "Bing Wallpaper" { return @tr("Bing Wallpaper"); }
-    if value == "Blur setting request failed" { return @tr("Blur setting request failed"); }
-    if value == "Clean cache request failed" { return @tr("Could not clear wallpaper history"); }
-    if value == "Cache cleaned" { return @tr("Wallpaper history cleared"); }
-    if value == "Check failed" { return @tr("Check failed"); }
-    if value == "Checking for updates" { return @tr("Checking for updates"); }
-    if value == "Clearing cache" { return @tr("Clearing wallpaper history"); }
-    if value == "Current Desktop" { return @tr("Current Desktop"); }
-    if value == "Current version" { return @tr("Current version"); }
-    if value == "Disabled" { return @tr("Disabled"); }
-    if value == "Export canceled" { return @tr("Export canceled"); }
-    if value == "Export request failed" { return @tr("Export request failed"); }
-    if value == "Extension install request failed" { return @tr("Extension install request failed"); }
-    if value == "Extension request failed" { return @tr("Extension request failed"); }
-    if value == "Favorite request failed" { return @tr("Favorite request failed"); }
-    if value == "German" { return @tr("German"); }
-    if value == "GNOME extension disabled" { return @tr("GNOME extension disabled"); }
-    if value == "GNOME extension enabled" { return @tr("GNOME extension enabled"); }
-    if value == "GNOME extension installed" { return @tr("GNOME extension installed"); }
-    if value == "GNOME extension updated" { return @tr("GNOME extension updated"); }
-    if value == "GNOME extension update requires signing out" { return @tr("GNOME extension update requires signing out"); }
-    if value == "GNOME extension update pending" { return @tr("GNOME extension update pending"); }
-    if value == "GNOME extension updated without signing out" { return @tr("GNOME extension updated without signing out"); }
-    if value == "platform operation failed: GNOME extension update failed; previous version restored" { return @tr("GNOME extension update failed; previous version restored"); }
-    if value == "platform operation failed: GNOME extension update failed" { return @tr("GNOME extension update failed"); }
-    if value == "History limit saved" { return @tr("History limit saved"); }
-    if value == "Import canceled" { return @tr("Import canceled"); }
-    if value == "Import request failed" { return @tr("Import request failed"); }
-    if value == "Library" { return @tr("Library"); }
-    if value == "Library refreshed" { return @tr("Library refreshed"); }
-    if value == "Library up to date" { return @tr("Library up to date"); }
-    if value == "Language setting saved" { return @tr("Language setting saved"); }
-    if value == "Light" { return @tr("Light"); }
-    if value == "Lock Screen" { return @tr("Lock Screen"); }
-    if value == "Lock screen blur saved" { return @tr("Lock screen blur saved"); }
-    if value == "Lock screen display request failed" { return @tr("Lock screen display request failed"); }
-    if value == "Lock screen display saved" { return @tr("Lock screen display saved"); }
-    if value == "Wallpaper information setting saved" { return @tr("Wallpaper information setting saved"); }
-    if value == "No releases published" { return @tr("No releases published"); }
-    if value == "Not Installed" { return @tr("Not Installed"); }
-    if value == "Open folder request failed" { return @tr("Open folder request failed"); }
-    if value == "Open release page request failed" { return @tr("Open release page request failed"); }
-    if value == "Open web page request failed" { return @tr("Open web page request failed"); }
-    if value == "Opened current image" { return @tr("Opened current image"); }
-    if value == "Opened data folder" { return @tr("Opened data folder"); }
-    if value == "Opened favorites folder" { return @tr("Opened favorites folder"); }
-    if value == "Opened logs folder" { return @tr("Opened logs folder"); }
-    if value == "Opened Spotlit release page" { return @tr("Opened Spotlit release page"); }
-    if value == "Opened wallpaper info" { return @tr("Opened wallpaper info"); }
-    if value == "Opening" { return @tr("Opening"); }
-    if value == "Opening data folder" { return @tr("Opening data folder"); }
-    if value == "Opening export dialog" { return @tr("Opening export dialog"); }
-    if value == "Opening favorites folder" { return @tr("Opening favorites folder"); }
-    if value == "Opening file" { return @tr("Opening file"); }
-    if value == "Opening import dialog" { return @tr("Opening import dialog"); }
-    if value == "Opening logs folder" { return @tr("Opening logs folder"); }
-    if value == "Opening release page" { return @tr("Opening release page"); }
-    if value == "Opening web page" { return @tr("Opening web page"); }
-    if value == "Preview cache updated" { return @tr("Preview cache updated"); }
-    if value == "Ready" { return @tr("Ready"); }
-    if value == "Refresh request failed" { return @tr("Refresh request failed"); }
-    if value == "Refreshing library" { return @tr("Refreshing library"); }
-    if value == "Remove request failed" { return @tr("Remove request failed"); }
-    if value == "Removed from favorites" { return @tr("Removed from favorites"); }
-    if value == "Removing favorite" { return @tr("Removing favorite"); }
-    if value == "Removing wallpaper" { return @tr("Removing wallpaper"); }
-    if value == "Restart Required" { return @tr("Restart Required"); }
-    if value == "Reveal request failed" { return @tr("Reveal request failed"); }
-    if value == "Saving settings" { return @tr("Saving settings"); }
-    if value == "Selected file is not a supported landscape wallpaper" { return @tr("Selected file is not a supported landscape wallpaper"); }
-    if value == "Settings request failed" { return @tr("Settings request failed"); }
-    if value == "Settings saved" { return @tr("Settings saved"); }
-    if value == "Simplified Chinese" { return @tr("Simplified Chinese"); }
-    if value == "Soft" { return @tr("Soft"); }
-    if value == "Startup setting saved" { return @tr("Startup setting saved"); }
-    if value == "Sync interval saved" { return @tr("Sync interval saved"); }
-    if value == "Sync request failed" { return @tr("Sync request failed"); }
-    if value == "System" { return @tr("System"); }
-    if value == "System (Dark)" { return @tr("System (Dark)"); }
-    if value == "System (Light)" { return @tr("System (Light)"); }
-    if value == "Theme setting saved" { return @tr("Theme setting saved"); }
-    if value == "Unavailable" { return @tr("Unavailable"); }
-    if value == "Unlimited" { return @tr("Unlimited"); }
-    if value == "Unsupported" { return @tr("Unsupported"); }
-    if value == "Update check could not be started" { return @tr("Update check could not be started"); }
-    if value == "Update download could not be started" { return @tr("Update download could not be started"); }
-    if value == "Update install could not be started" { return @tr("Update install could not be started"); }
-    if value == "Update setting saved" { return @tr("Update setting saved"); }
-    if value == "Update proxy saved" { return @tr("Update proxy saved"); }
-    if value == "Invalid HTTP proxy address" { return @tr("Invalid HTTP proxy address"); }
-    if value == "Invalid proxy mode" { return @tr("Invalid proxy mode"); }
-    if value == "Update installed; restart Spotlit to finish" { return @tr("Update installed; restart Spotlit to finish"); }
-    if value == "Update installation cancelled" { return @tr("Update installation cancelled"); }
-    if value == "Restart failed; close and reopen Spotlit" { return @tr("Restart failed; close and reopen Spotlit"); }
-    if value == "Wallpaper applied" { return @tr("Wallpaper applied"); }
-    if value == "Wallpaper source saved" { return @tr("Wallpaper source saved"); }
-    if value == "Dark" { return @tr("Dark"); }
-    if value == "Clear" { return @tr("Clear"); }
-    if value == "Favorites" { return @tr("Favorites"); }
-    return value;
-  }
-
-  public pure function current-version(version: string) -> string { return @tr("Current version v{}", version); }
-  public pure function version-available(version: string) -> string { return @tr("Version v{} available", version); }
-  public pure function up-to-date(version: string) -> string { return @tr("Up to date (v{})", version); }
-  public pure function wallpaper-count(count: int) -> string { return @tr("{n} wallpaper" | "{n} wallpapers" % count); }
-  public pure function favorite-count(count: int) -> string { return @tr("{n} favorite" | "{n} favorites" % count); }
-  public pure function sync-interval(minutes: int) -> string { return @tr("{} minutes", minutes); }
-  public pure function sync-time(timestamp: string) -> string { return @tr("Sync {}", timestamp); }
-  public pure function update-check-failed(error: string) -> string { return @tr("Update check failed: {}", error); }
-  public pure function update-download-failed(error: string) -> string { return @tr("Update download failed: {}", error); }
-  public pure function update-install-failed(error: string) -> string { return @tr("Update install failed: {}", error); }
-  public pure function update-ready(version: string) -> string { return @tr("Ready to install v{}", version); }
-  public pure function update-installed(version: string) -> string { return @tr("Restart to use v{}", version); }
-  public pure function failed(error: string) -> string { return @tr("Failed: {}", error); }
-  public pure function cache-cleaned(count: string) -> string { return @tr("Wallpaper history cleared: {} removed", count); }
-  public pure function history-limit-removed(count: string) -> string { return @tr("History limit saved: {} wallpapers removed", count); }
-  public pure function imported(value: string) -> string { return @tr("Imported {}", value); }
-  public pure function exported(value: string) -> string { return @tr("Exported to {}", value); }
-  public pure function opened(value: string) -> string { return @tr("Opened {}", value); }
-  public pure function removed(value: string) -> string { return @tr("Removed {}", value); }
-}
+import { I18n } from "i18n.slint";
+export { I18n }
 
 export component MainWindow inherits Window {
   title: @tr("Spotlit");
   icon: @image-url("../../resources/icons/spotlit-logo.svg");
   preferred-width: 1180px;
-  preferred-height: 680px;
-  min-width: root.min-main-panel-width + root.library-panel-width + root.panel-gap + root.window-padding * 2;
+  // Size the initial window for a 16:9 preview, independently of the current selection.
+  private property <length> initial-preview-width: root.preferred-width - 2 * root.window-padding - root.panel-gap - root.library-default-width;
+  preferred-height: root.initial-preview-width * 9 / 16 + 2 * root.window-padding + preview.summary-space;
+  min-width: preview.minimum-pane-width + root.library-min-width + root.panel-gap + root.window-padding * 2;
   min-height: 480px;
 
   in-out property <bool> has-current: false;
   in-out property <bool> has-selection: false;
   in-out property <bool> auto-sync-enabled: false;
-  in-out property <bool> lock-screen-apply-available: true;
-  in-out property <bool> gnome-integration-visible: false;
-  in-out property <string> gnome-integration-state-text: "Not Installed";
+  in-out property <LockScreenState> lock-screen-state: LockScreenState.native;
+  private property <bool> lock-screen-apply-available: root.lock-screen-state == LockScreenState.native || root.lock-screen-state == LockScreenState.ready;
+  in-out property <bool> current-is-daily;
   in-out property <bool> gnome-integration-update-available: false;
   in-out property <bool> daily-bing-available: false;
   in-out property <string> last-applied-id: "";
   in-out property <string> last-applied-time: "";
-  in-out property <string> lock-screen-blur-text: "System";
-  in-out property <string> lock-screen-display-text: "System";
+  in-out property <BlurPolicy> lock-screen-blur: BlurPolicy.system;
+  in-out property <DisplayPolicy> lock-screen-display: DisplayPolicy.system;
   in-out property <bool> lock-screen-wallpaper-info-enabled: false;
   in-out property <bool> start-at-login-enabled: false;
   in-out property <bool> keep-running-in-background-enabled: true;
@@ -179,7 +46,7 @@ export component MainWindow inherits Window {
   init => { Palette.color-scheme = root.dark-theme ? ColorScheme.dark : ColorScheme.light; }
   changed dark-theme => { Palette.color-scheme = root.dark-theme ? ColorScheme.dark : ColorScheme.light; }
   in-out property <bool> show-settings: false;
-  in-out property <string> settings-page: "wallpaper";
+  in-out property <SettingsPage> settings-page: SettingsPage.wallpaper;
   in-out property <bool> show-current-details: false;
   in-out property <bool> sync-pending: false;
   in-out property <string> sync-pending-id: "";
@@ -188,39 +55,24 @@ export component MainWindow inherits Window {
   in-out property <string> action-feedback-text: "";
   in-out property <string> settings-feedback-text: "";
   in-out property <string> caption-language: "original";
+  in-out property <int> bing-history-days: 7;
+  in-out property <ArchiveStatus> archive-status;
   in-out property <string> bing-quality: "auto";
-  in-out property <string> wallpaper-source-text: "Current Desktop";
-  in-out property <string> sync-interval-text: "30 minutes";
-  in-out property <string> history-limit-text: "250 wallpapers";
-  in-out property <string> theme-text: "System";
-  in-out property <string> update-status-kind: "not-checked";
+  in-out property <WallpaperPolicy> wallpaper-source: WallpaperPolicy.desktop;
+  in-out property <int> sync-interval: 30;
+  in-out property <int> history-limit: 250;
+  in-out property <UiTheme> theme: UiTheme.system;
+  in-out property <UpdateStatus> update-status-kind: UpdateStatus.not-checked;
+  in-out property <UpdateTransfer> update-transfer;
+  callback sample-update-download();
+  Timer {
+    interval: 500ms;
+    running: root.show-settings && root.settings-page == SettingsPage.updates && root.update-status-kind == UpdateStatus.downloading;
+    triggered => { root.sample-update-download(); }
+  }
   in-out property <string> update-status-version: "";
-  in-out property <string> update-status-text: root.update-status-kind == "current"
-    ? I18n.current-version(root.update-status-version)
-    : root.update-status-kind == "checking"
-      ? @tr("Checking for updates")
-      : root.update-status-kind == "no-release"
-        ? @tr("No releases published")
-        : root.update-status-kind == "available"
-          ? I18n.version-available(root.update-status-version)
-          : root.update-status-kind == "downloading"
-            ? @tr("Downloading update")
-            : root.update-status-kind == "ready"
-              ? I18n.update-ready(root.update-status-version)
-              : root.update-status-kind == "installing"
-                ? @tr("Preparing installation")
-                : root.update-status-kind == "installed"
-                  ? I18n.update-installed(root.update-status-version)
-                  : root.update-status-kind == "up-to-date"
-                    ? I18n.up-to-date(root.update-status-version)
-                    : root.update-status-kind == "check-failed"
-                      ? @tr("Check failed")
-                      : root.update-status-kind == "download-failed"
-                        ? @tr("Download failed")
-                        : root.update-status-kind == "install-failed"
-                          ? @tr("Installation failed")
-                          : @tr("Not checked");
-  in-out property <string> update-action-kind: "check";
+  in-out property <string> update-status-text: I18n.update-status(root.update-status-kind, root.update-status-version, root.update-transfer.amount != "");
+  in-out property <UpdateAction> update-action-kind: UpdateAction.check;
   in-out property <string> library-summary: "0 wallpapers";
   in-out property <string> favorite-summary: "0 favorites";
   in-out property <string> pending-remove-id: "";
@@ -256,20 +108,20 @@ export component MainWindow inherits Window {
   in-out property <WallpaperItem> selected-wallpaper;
   in property <[WallpaperItem]> wallpapers;
   in property <[WallpaperItem]> favorite-wallpapers;
+  out property <bool> search-open: library.search-open;
+  private property <[WallpaperItem]> browse-items: root.favorites-only-enabled ? root.favorite-wallpapers : root.wallpapers;
+  pure callback filter-library([WallpaperItem], string) -> [WallpaperItem];
+  out property <[WallpaperItem]> library-items: root.search-open && library.search-query != ""
+    ? root.filter-library(root.browse-items, library.search-query) : root.browse-items;
+  changed library-items => { root.thumbnail-viewport-changed(); }
+  public function reveal-library-row(row: int) { library.reveal-library-row(row); }
   private property <bool> has-active-wallpaper: root.has-selection || root.has-current;
   private property <string> active-wallpaper-id: root.has-selection ? root.selected-wallpaper.id : root.current-id;
-  private property <string> active-wallpaper-title: root.has-selection ? root.selected-wallpaper.title : root.current-title;
-  private property <string> active-caption: root.has-selection ? root.selected-wallpaper.caption : root.current-caption;
-  private property <string> active-wallpaper-details: root.has-selection ? root.selected-wallpaper.details : root.current-details;
-  private property <string> active-wallpaper-image-path: root.has-selection ? root.selected-wallpaper.image-path : root.current-image-path;
   private property <string> active-wallpaper-info-url: root.has-selection ? root.selected-wallpaper.info-url : root.current-info-url;
   private property <bool> active-wallpaper-favorite: root.has-active-wallpaper && (root.has-selection ? root.selected-wallpaper.favorite : root.current-favorite);
-  private property <bool> active-preview-ready: root.has-selection ? root.selected-preview-ready : root.current-preview-ready;
-  private property <image> active-preview: root.has-selection ? root.selected-preview : root.current-preview;
   private property <bool> active-preview-source-available: root.has-selection ? (root.selected-wallpaper.preview-path != "" || root.selected-wallpaper.image-path != "") : root.current-preview-source-path != "";
   private property <bool> active-wallpaper-has-info-url: root.active-wallpaper-info-url != "";
   private property <bool> active-sync-pending: root.sync-pending && root.sync-pending-id == root.active-wallpaper-id;
-  private property <string> active-preview-state: root.active-preview-source-available ? @tr("Loading preview") : @tr("Preview pending");
   private property <bool> library-action-pending: root.refresh-pending || root.import-pending;
   private property <bool> pending-remove-active: root.pending-remove-id != "" && root.pending-remove-id == root.active-wallpaper-id;
   private property <bool> current-wallpaper-removing: root.removing-wallpaper-id != "" && root.removing-wallpaper-id == root.current-id;
@@ -307,45 +159,27 @@ export component MainWindow inherits Window {
   private property <bool> current-commandable: root.can-show-current-wallpaper && !root.show-settings;
   private property <bool> details-commandable: root.active-wallpaper-operable && !root.show-settings;
   private property <bool> active-favorite-commandable: root.active-wallpaper-favorite-commandable && !root.show-settings;
-  private property <bool> active-sync-commandable: root.active-wallpaper-commandable && root.lock-screen-apply-available && !root.show-settings && !root.user-command-pending;
-  private property <bool> active-reveal-commandable: root.active-wallpaper-commandable && !root.show-settings && !root.user-command-pending;
-  private property <bool> active-export-commandable: root.active-wallpaper-commandable && !root.show-settings && !root.user-command-pending;
-  private property <bool> active-info-commandable: root.active-wallpaper-commandable && root.active-wallpaper-has-info-url && !root.show-settings && !root.user-command-pending;
-  private property <bool> active-remove-commandable: root.active-wallpaper-commandable && !root.show-settings && !root.user-command-pending;
+  private property <bool> can-manage-wallpaper: root.active-wallpaper-commandable && !root.show-settings && !root.user-command-pending;
+  private property <bool> active-info-commandable: root.can-manage-wallpaper && root.active-wallpaper-has-info-url;
+  private property <bool> active-last-applied: root.has-active-wallpaper && root.last-applied-id != "" && root.last-applied-id == root.active-wallpaper-id;
   private property <bool> settings-openable: !root.show-settings && (root.settings-operation-pending || root.settings-owned-external-action-pending || !root.user-command-pending);
   private property <string> preview-status: root.summary-action-feedback-text != "" ? root.summary-action-feedback-text
     : root.favorites-only-enabled && root.has-selection && !root.selected-wallpaper.favorite ? @tr("NOT IN FAVORITES")
-    : root.has-active-wallpaper && root.last-applied-id != "" && root.last-applied-id == root.active-wallpaper-id
+    : root.active-last-applied
       ? @tr("Last applied to lock screen: {}", root.last-applied-time) : "";
-  private property <bool> has-visible-wallpapers: root.favorites-only-enabled ? root.favorite-wallpapers.length > 0 : root.wallpapers.length > 0;
+  private property <bool> has-visible-wallpapers: root.library-items.length > 0;
   private property <length> window-padding: 14px;
-  private property <length> raw-workspace-height: root.height - root.window-padding * 2;
-  private property <length> workspace-height: root.raw-workspace-height;
+  private property <length> workspace-height: root.height - root.window-padding * 2;
   private property <length> panel-gap: 14px;
-  private property <length> library-panel-width: 342px;
-  private property <length> min-main-panel-width: 420px;
-  private property <length> panel-padding: 12px;
-  private property <length> panel-spacing: 12px;
-  private property <length> wallpaper-actions-gap: 8px;
-  private property <length> preview-tool-height: 40px;
-  private property <bool> details-open: root.show-current-details && root.active-wallpaper-operable;
-  private property <length> details-height: 110px;
-  private property <length> details-action-gap: 8px;
-  private property <length> danger-action-width: 132px;
-  private property <length> details-action-width: root.preview-tool-height * 3 + root.danger-action-width + root.details-action-gap * 4 + 1px;
-  private property <length> library-section-spacing: 10px;
-  private property <length> library-header-height: 40px;
-  private property <length> library-header-tool-size: 36px;
-  private property <length> library-header-tool-gap: 8px;
-  private property <length> library-header-tools-width: root.library-header-tool-size * 3 + root.library-header-tool-gap * 3 + 1px;
-  private property <length> library-filter-height: 32px;
-  private property <length> library-list-height: root.workspace-height
-    - root.panel-padding * 2
-    - root.library-header-height
-    - root.library-filter-height
-    - root.library-section-spacing * 3
-    - 1px;
-  private property <int> page-navigation-step: 6;
+  private property <length> library-default-width: 342px;
+  private property <length> library-min-width: 302px;
+  private property <length> library-max-width: max(root.library-min-width, min(520px, root.width - root.window-padding * 2 - root.panel-gap - preview.minimum-pane-width));
+  private property <length> custom-library-width;
+  private property <length> library-panel-width: clamp(root.custom-library-width > 0px
+    ? root.custom-library-width : min(404px, root.library-default-width + (root.width - root.preferred-width) * 0.12), root.library-min-width, root.library-max-width);
+  out property <LibraryViewport> library-viewport;
+  callback thumbnail-viewport-changed();
+  changed library-viewport => { root.thumbnail-viewport-changed(); }
   private property <int> edge-navigation-step: 1000000;
   callback refresh-requested();
   callback sync-requested();
@@ -362,8 +196,12 @@ export component MainWindow inherits Window {
   callback automatic-update-checks-changed(bool);
   callback update-proxy-saved(string, string);
   callback language-selected(string);
-  callback history-limit-selected(int);
+  in-out property <HistoryLimitChange> history-change;
+  callback history-limit-selected(int, int);
   callback caption-language-selected(string);
+  callback bing-history-days-selected(int);
+  callback archive-requested(bool);
+  callback archive-cancelled();
   callback bing-quality-selected(string);
   callback wallpaper-source-selected(string);
   callback sync-interval-selected(int);
@@ -388,16 +226,18 @@ export component MainWindow inherits Window {
   callback settings-feedback-cleared();
   callback wallpaper-navigation-requested(int);
 
-  function clear-remove-confirmation() {
+  function dismiss-preview-actions() {
+    root.show-current-details = false;
     root.pending-remove-id = "";
   }
 
   function clear-cache-confirmation() {
+    root.history-change = { limit: 0, count: 0 };
     root.pending-clean-cache = false;
   }
 
   function clear-confirmations() {
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     root.clear-cache-confirmation();
   }
 
@@ -432,8 +272,7 @@ export component MainWindow inherits Window {
       root.clear-action-feedback();
     }
     root.has-selection = false;
-    root.show-current-details = false;
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     root.focus-main-workspace();
   }
 
@@ -477,6 +316,7 @@ export component MainWindow inherits Window {
   }
 
   function select-wallpaper(item: WallpaperItem) {
+    root.dismiss-preview-actions();
     root.wallpaper-selected(item);
   }
 
@@ -485,16 +325,17 @@ export component MainWindow inherits Window {
       return;
     }
 
+    root.dismiss-preview-actions();
     root.library-filter-selected(favorites-only);
     root.focus-main-workspace();
   }
 
   function reveal-active-wallpaper() {
-    if !root.active-reveal-commandable {
+    if !root.can-manage-wallpaper {
       return;
     }
 
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     if !root.begin-external-action(@tr("Opening file"), "reveal") {
       return;
     }
@@ -509,11 +350,11 @@ export component MainWindow inherits Window {
   }
 
   function export-active-wallpaper() {
-    if !root.active-export-commandable {
+    if !root.can-manage-wallpaper {
       return;
     }
 
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     if !root.begin-external-action(@tr("Opening export dialog"), "export") {
       return;
     }
@@ -528,7 +369,7 @@ export component MainWindow inherits Window {
       return;
     }
 
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     if !root.begin-external-action(@tr("Opening web page"), "web") {
       return;
     }
@@ -543,7 +384,7 @@ export component MainWindow inherits Window {
       return;
     }
 
-    root.clear-remove-confirmation();
+    root.dismiss-preview-actions();
     root.action-status-requested(favorite ? @tr("Adding favorite") : @tr("Removing favorite"));
     root.favorite-pending-id = id;
     root.favorite-toggled(id, favorite);
@@ -557,8 +398,13 @@ export component MainWindow inherits Window {
   }
 
   function sync-active-wallpaper() {
-    root.clear-remove-confirmation();
-    if root.active-sync-commandable {
+    root.dismiss-preview-actions();
+    if root.can-manage-wallpaper {
+      if !root.lock-screen-apply-available {
+        root.settings-page = SettingsPage.wallpaper;
+        root.open-settings();
+        return;
+      }
       root.sync-pending = true;
       root.sync-pending-id = root.active-wallpaper-id;
       root.action-status-requested(@tr("Applying wallpaper"));
@@ -568,15 +414,14 @@ export component MainWindow inherits Window {
   }
 
   function request-active-wallpaper-removal() {
-    if !root.active-remove-commandable {
+    if !root.can-manage-wallpaper {
       return;
     }
 
     if root.pending-remove-active {
       root.removing-wallpaper-id = root.active-wallpaper-id;
       root.wallpaper-remove-requested(root.active-wallpaper-id);
-      root.clear-remove-confirmation();
-      root.show-current-details = false;
+      root.dismiss-preview-actions();
       root.action-status-requested(@tr("Removing wallpaper"));
       root.focus-main-workspace();
     } else {
@@ -585,8 +430,25 @@ export component MainWindow inherits Window {
     }
   }
 
+  private property <bool> close-after-proxy-save;
+  changed settings-save-pending => {
+    if !root.settings-save-pending && root.close-after-proxy-save {
+      root.close-after-proxy-save = false;
+      // Only a successful save updates the persisted proxy fields.
+      if !updates.proxy-dirty { root.close-settings(); }
+    }
+  }
+
   function close-settings() {
     if root.settings-operation-pending {
+      return;
+    }
+
+    if updates.proxy-dirty {
+      root.clear-cache-confirmation();
+      root.settings-page = SettingsPage.updates;
+      updates.confirm-close = !updates.confirm-close;
+      root.focus-settings-dialog();
       return;
     }
 
@@ -616,7 +478,7 @@ export component MainWindow inherits Window {
 
   function handle-escape() -> bool {
     if root.show-settings {
-      if root.pending-clean-cache {
+      if root.pending-clean-cache || root.history-change.count > 0 {
         root.clear-cache-confirmation();
       } else if !root.settings-operation-pending {
         root.close-settings();
@@ -624,13 +486,8 @@ export component MainWindow inherits Window {
       return true;
     }
 
-    if root.pending-remove-id != "" {
-      root.clear-remove-confirmation();
-      return true;
-    }
-
-    if root.show-current-details {
-      root.show-current-details = false;
+    if root.pending-remove-id != "" || root.show-current-details {
+      root.dismiss-preview-actions();
       return true;
     }
 
@@ -671,12 +528,10 @@ export component MainWindow inherits Window {
     root.focus-main-workspace();
   }
 
-  function shortcut-toggle-details() {
+  function toggle-details() {
     if root.details-commandable {
-      if root.show-current-details {
-        root.clear-remove-confirmation();
-      }
-      root.show-current-details = !root.show-current-details;
+      if root.show-current-details { root.dismiss-preview-actions(); }
+      else { root.show-current-details = true; }
     }
   }
 
@@ -704,6 +559,18 @@ export component MainWindow inherits Window {
       }
 
       capture-key-pressed(event) => {
+        if !root.show-settings && event.modifiers.control && (event.text == "f" || event.text == "F") {
+          root.dismiss-preview-actions();
+          library.open-search();
+          return accept;
+        }
+        if !root.show-settings && root.search-open && !root.show-current-details {
+          if event.text == Key.Escape {
+            library.close-search();
+            return accept;
+          }
+          if library.search-focused { return reject; }
+        }
         if event.text == Key.Escape {
           if root.handle-escape() {
             return accept;
@@ -722,12 +589,12 @@ export component MainWindow inherits Window {
           }
 
           if root.has-visible-wallpapers && event.text == Key.PageDown {
-            root.wallpaper-navigation-requested(root.page-navigation-step);
+            root.wallpaper-navigation-requested(library.page-navigation-step);
             return accept;
           }
 
           if root.has-visible-wallpapers && event.text == Key.PageUp {
-            root.wallpaper-navigation-requested(0 - root.page-navigation-step);
+            root.wallpaper-navigation-requested(0 - library.page-navigation-step);
             return accept;
           }
 
@@ -751,7 +618,7 @@ export component MainWindow inherits Window {
             return accept;
           }
 
-          if (event.text == "s" || event.text == "S") && root.active-sync-commandable {
+          if (event.text == "s" || event.text == "S") && root.can-manage-wallpaper {
             root.sync-active-wallpaper();
             return accept;
           }
@@ -761,13 +628,13 @@ export component MainWindow inherits Window {
             return accept;
           }
 
-          if event.text == Key.Delete && root.active-remove-commandable {
+          if event.text == Key.Delete && root.can-manage-wallpaper {
             root.request-active-wallpaper-removal();
             return accept;
           }
 
           if (event.text == "d" || event.text == "D") && root.details-commandable {
-            root.shortcut-toggle-details();
+            root.toggle-details();
             return accept;
           }
 
@@ -790,519 +657,101 @@ export component MainWindow inherits Window {
         return reject;
       }
 
-    VerticalLayout {
-      x: 0px;
-      y: 0px;
-      width: parent.width;
-      height: parent.height;
-      padding: root.window-padding;
-      spacing: 0px;
-
       HorizontalLayout {
+        x: root.window-padding;
+        y: root.window-padding;
         width: parent.width - root.window-padding * 2;
         height: root.workspace-height;
-        spacing: root.panel-gap;
+        spacing: 0px;
 
-        preview-column := Rectangle {
-          min-width: root.min-main-panel-width;
-          horizontal-stretch: 1;
-          private property <bool> has-image-size: root.active-preview-ready && root.active-preview.width > 0 && root.active-preview.height > 0;
-          private property <float> ratio: self.has-image-size ? root.active-preview.width / root.active-preview.height : 1;
-          // Reserve two caption lines and one status line so feedback never moves the photo or the button.
-          private property <length> caption-budget: root.active-caption == "" ? 0px : 44px;
-          private property <length> status-budget: 22px;
-          private property <length> wide-photo-budget: self.height - root.panel-spacing - self.status-budget
-            - (root.has-active-wallpaper ? root.preview-tool-height + self.caption-budget : 0px)
-            - (root.details-open ? root.details-height + root.panel-spacing : 0px);
-          private property <bool> stacked: min(self.width, self.has-image-size ? self.wide-photo-budget * self.ratio : self.width) < 640px;
-          private property <length> photo-budget: self.wide-photo-budget - (self.stacked && root.has-active-wallpaper ? 40px : 0px);
-          private property <length> fitted-height: self.has-image-size ? min(self.photo-budget, self.width / self.ratio) : self.photo-budget;
-          private property <length> fitted-width: self.has-image-size ? min(self.width, self.photo-budget * self.ratio) : self.width;
-
-          Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 0px;
-            width: max(root.min-main-panel-width, preview-column.fitted-width);
-            height: parent.height;
-
-            Rectangle {
-              y: 0px;
-              width: parent.width;
-              height: preview-column.fitted-height;
-
-              Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 0px;
-                width: preview-column.fitted-width;
-                height: preview-column.fitted-height;
-                border-radius: 7px;
-                border-width: 1px;
-                border-color: SpotlitTheme.border_subtle(root.dark-theme);
-                background: SpotlitTheme.surface_sunken(root.dark-theme);
-                clip: true;
-
-                Image {
-                  visible: root.active-preview-ready;
-                  source: root.active-preview;
-                  image-fit: contain;
-                  width: parent.width;
-                  height: parent.height;
-                  accessible-role: AccessibleRole.image;
-                  accessible-label: root.has-selection ? @tr("Selected Wallpaper Preview") : @tr("Current Wallpaper Preview");
-                  accessible-description: root.active-caption;
-                }
-              }
-
-              if root.has-active-wallpaper && !root.active-preview-ready: Rectangle {
-                width: parent.width;
-                height: parent.height;
-                background: SpotlitTheme.clear();
-                accessible-role: AccessibleRole.groupbox;
-                accessible-label: root.active-preview-state;
-                accessible-description: root.active-wallpaper-title;
-
-                BodyText {
-                  width: parent.width;
-                  height: parent.height;
-                  text: root.active-preview-state;
-                  dark-theme: root.dark-theme;
-                  horizontal-alignment: center;
-                }
-              }
-
-              if !root.has-active-wallpaper: EmptyState {
-                width: parent.width;
-                height: parent.height;
-                title: root.wallpapers.length > 0 ? @tr("Select a wallpaper") : @tr("No Wallpapers");
-                body: "";
-                primary-action-text: root.wallpapers.length > 0 ? "" : root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
-                secondary-action-text: root.wallpapers.length > 0 ? "" : root.import-pending ? @tr("Opening") : @tr("Import");
-                primary-action-enabled: root.library-commandable;
-                secondary-action-enabled: root.library-commandable;
-                primary-action-busy: root.refresh-pending;
-                secondary-action-busy: root.import-pending;
-                title-size: 24;
-                content-height: root.wallpapers.length > 0 ? 30px : 74px;
-                dark-theme: root.dark-theme;
-                primary-action-clicked => { root.request-refresh(); }
-                secondary-action-clicked => { root.request-import(); }
-              }
-            }
-
-            summary := Rectangle {
-              y: preview-column.fitted-height + root.panel-spacing;
-              width: parent.width;
-              height: self.content-height + (root.preview-status != "" ? preview-column.status-budget : 0px);
-              private property <length> title-height: preview-column.stacked ? 32px : root.preview-tool-height;
-              private property <length> caption-height: root.active-caption == "" ? 0px : caption.height + 4px;
-              private property <length> content-height: !root.has-active-wallpaper ? 0px
-                : preview-column.stacked ? toolbar.y + toolbar.height : self.title-height + self.caption-height;
-
-              if root.has-active-wallpaper: Heading {
-                x: 0px;
-                y: 0px;
-                width: preview-column.stacked ? parent.width : toolbar.x - root.panel-spacing;
-                height: summary.title-height;
-                text: root.active-wallpaper-title;
-                dark-theme: root.dark-theme;
-                size: 22;
-              }
-
-              caption := BodyText {
-                visible: root.has-active-wallpaper && root.active-caption != "";
-                x: 0px;
-                y: summary.title-height + 4px;
-                width: parent.width;
-                height: min(self.preferred-height, 40px);
-                text: root.active-caption;
-                font-size: 14px;
-                wrap: word-wrap;
-                dark-theme: root.dark-theme;
-              }
-
-              toolbar := HorizontalLayout {
-                visible: root.has-active-wallpaper;
-                x: preview-column.stacked ? 0px : parent.width - self.width;
-                y: preview-column.stacked ? summary.title-height + summary.caption-height + 8px : 0px;
-                width: self.preferred-width;
-                height: root.preview-tool-height;
-                spacing: root.wallpaper-actions-gap;
-
-                if root.has-selection: PreviewToolButton {
-                  icon: @image-url("../../resources/icons/current.svg");
-                  label: @tr("Show Latest Wallpaper");
-                  tooltip: @tr("Latest");
-                  tooltip-width: 64px;
-                  enabled: root.current-commandable;
-                  dark-theme: root.dark-theme;
-                  clicked => {
-                    root.show-current-wallpaper();
-                  }
-                }
-
-                PreviewToolButton {
-                  icon: @image-url("../../resources/icons/info.svg");
-                  label: root.show-current-details ? @tr("Hide Wallpaper Details") : @tr("Show Wallpaper Details");
-                  tooltip: root.show-current-details ? @tr("Hide") : @tr("Details");
-                  tooltip-width: 60px;
-                  enabled: root.details-commandable;
-                  selected: root.show-current-details;
-                  checkable: true;
-                  dark-theme: root.dark-theme;
-                  clicked => {
-                    if root.show-current-details {
-                      root.clear-remove-confirmation();
-                    }
-                    root.show-current-details = !root.show-current-details;
-                  }
-                }
-
-                FavoriteButton {
-                  checked: root.active-wallpaper-favorite;
-                  enabled: root.active-favorite-commandable;
-                  busy: root.favorite-pending-id != "" && root.favorite-pending-id == root.active-wallpaper-id;
-                  dark-theme: root.dark-theme;
-                  tooltip-above: true;
-                  toggled(favorite) => {
-                    root.toggle-active-favorite(favorite);
-                  }
-                }
-
-                PrimaryActionButton {
-                  icon: root.active-sync-pending ? @image-url("../../resources/icons/sync.svg") : @image-url("../../resources/icons/lock.svg");
-                  text: root.active-sync-pending ? @tr("Applying") : @tr("Apply to Lock Screen");
-                  assistive-label: root.active-sync-pending ? @tr("Applying Wallpaper") : @tr("Apply to Lock Screen");
-                  enabled: root.active-sync-commandable;
-                  busy: root.active-sync-pending;
-                  dark-theme: root.dark-theme;
-                  width: 184px;
-                  height: root.preview-tool-height;
-                  clicked => {
-                    root.sync-active-wallpaper();
-                  }
-                }
-              }
-
-              if root.preview-status != "": BodyText {
-                x: 0px;
-                y: summary.content-height;
-                width: parent.width;
-                height: preview-column.status-budget;
-                text: root.preview-status;
-                dark-theme: root.dark-theme;
-              }
-            }
-
-            if root.details-open: Rectangle {
-              y: summary.y + summary.height + root.panel-spacing;
-              width: parent.width;
-              height: root.details-height;
-              accessible-role: AccessibleRole.groupbox;
-              accessible-label: @tr("Wallpaper Details");
-              accessible-description: root.active-wallpaper-details + ". " + root.active-wallpaper-image-path;
-
-              Rule { y: 0px; width: parent.width; dark-theme: root.dark-theme; }
-              BodyText {
-                y: 6px;
-                width: parent.width;
-                height: 36px;
-                vertical-alignment: top;
-                wrap: word-wrap;
-                text: root.active-wallpaper-details;
-                dark-theme: root.dark-theme;
-              }
-              BodyText {
-                y: 42px;
-                width: parent.width;
-                height: 20px;
-                text: root.active-wallpaper-image-path;
-                dark-theme: root.dark-theme;
-              }
-              HorizontalLayout {
-                x: 0px;
-                y: parent.height - self.height;
-                width: root.details-action-width;
-                height: root.preview-tool-height;
-                spacing: root.details-action-gap;
-                PreviewToolButton {
-                  icon: @image-url("../../resources/icons/external-link.svg");
-                  label: @tr("Open Wallpaper Info");
-                  tooltip: @tr("Web");
-                  tooltip-width: 42px;
-                  enabled: root.active-info-commandable;
-                  busy: root.active-external-action-pending && root.external-action-key == "web";
-                  dark-theme: root.dark-theme;
-                  clicked => {
-                    root.open-active-wallpaper-info();
-                  }
-                }
-
-                PreviewToolButton {
-                  icon: @image-url("../../resources/icons/reveal.svg");
-                  label: @tr("Reveal Wallpaper File");
-                  tooltip: @tr("Reveal");
-                  tooltip-width: 56px;
-                  enabled: root.active-reveal-commandable;
-                  busy: root.active-external-action-pending && root.external-action-key == "reveal";
-                  dark-theme: root.dark-theme;
-                  clicked => {
-                    root.reveal-active-wallpaper();
-                  }
-                }
-
-                PreviewToolButton {
-                  icon: @image-url("../../resources/icons/export.svg");
-                  label: @tr("Export Wallpaper");
-                  tooltip: @tr("Export");
-                  tooltip-width: 56px;
-                  enabled: root.active-export-commandable;
-                  busy: root.active-external-action-pending && root.external-action-key == "export";
-                  dark-theme: root.dark-theme;
-                  clicked => {
-                    root.export-active-wallpaper();
-                  }
-                }
-
-                ActionSeparator {
-                  height: root.preview-tool-height;
-                  dark-theme: root.dark-theme;
-                }
-
-                Button {
-                  text: root.removing-active-wallpaper ? @tr("Removing") : root.pending-remove-active ? @tr("Confirm Remove") : @tr("Remove");
-                  assistive-label: root.removing-active-wallpaper ? @tr("Removing Wallpaper") : root.pending-remove-active ? @tr("Confirm Remove Wallpaper") : @tr("Remove Wallpaper");
-                  assistive-description: root.pending-remove-active ? @tr("Activate again to remove this wallpaper. Press Escape to cancel.") : "";
-                  enabled: root.active-remove-commandable;
-                  busy: root.removing-active-wallpaper;
-                  cancel-enabled: root.pending-remove-active && !root.user-command-pending;
-                  danger: root.pending-remove-active || root.removing-active-wallpaper;
-                  dark-theme: root.dark-theme;
-                  width: root.danger-action-width;
-                  height: root.preview-tool-height;
-                  cancelled => {
-                    root.clear-remove-confirmation();
-                  }
-                  clicked => {
-                    root.request-active-wallpaper-removal();
-                  }
-                }
-              }
-            }
-
-          }
+        preview := PreviewPane {
+          content: {
+            title: root.has-selection ? root.selected-wallpaper.title : root.current-title,
+            caption: root.has-selection ? root.selected-wallpaper.caption : root.current-caption,
+            details: root.has-selection ? root.selected-wallpaper.details : root.current-details,
+            path: root.has-selection ? root.selected-wallpaper.image-path : root.current-image-path,
+            image: root.has-selection ? root.selected-preview : root.current-preview,
+            ready: root.has-selection ? root.selected-preview-ready : root.current-preview-ready,
+            loading-text: root.active-preview-source-available ? @tr("Loading preview") : @tr("Preview pending"),
+            favorite: root.active-wallpaper-favorite,
+          };
+          dark-theme: root.dark-theme;
+          has-library: root.wallpapers.length > 0;
+          has-wallpaper: root.has-active-wallpaper;
+          has-selection: root.has-selection;
+          daily: root.current-is-daily;
+          last-applied: root.active-last-applied;
+          lock-screen-state: root.lock-screen-state;
+          preview-status: root.preview-status;
+          details-open: root.show-current-details && root.active-wallpaper-operable;
+          can-toggle-details: root.details-commandable;
+          can-manage: root.can-manage-wallpaper;
+          can-return: root.current-commandable;
+          can-open-info: root.active-info-commandable;
+          can-favorite: root.active-favorite-commandable;
+          favorite-busy: root.active-favorite-pending;
+          applying: root.active-sync-pending;
+          removing: root.removing-active-wallpaper;
+          confirming-remove: root.pending-remove-active;
+          pending-action: root.active-external-action-pending ? root.external-action-key : "";
+          user-command-pending: root.user-command-pending;
+          library-commandable: root.library-commandable;
+          refresh-pending: root.refresh-pending;
+          import-pending: root.import-pending;
+          refresh-requested => { root.request-refresh(); }
+          import-requested => { root.request-import(); }
+          return-requested => { root.show-current-wallpaper(); }
+          details-toggled => { root.toggle-details(); }
+          primary-requested => { root.sync-active-wallpaper(); }
+          favorite-toggled(favorite) => { root.toggle-active-favorite(favorite); }
+          info-requested => { root.open-active-wallpaper-info(); }
+          reveal-requested => { root.reveal-active-wallpaper(); }
+          export-requested => { root.export-active-wallpaper(); }
+          remove-cancelled => { root.dismiss-preview-actions(); }
+          remove-requested => { root.request-active-wallpaper-removal(); }
         }
 
-        Rectangle {
-          min-width: root.library-panel-width;
-          preferred-width: root.library-panel-width;
-          max-width: root.library-panel-width;
-          horizontal-stretch: 0;
-          border-radius: 8px;
-          border-width: 1px;
-          border-color: SpotlitTheme.border_subtle(root.dark-theme);
-          background: SpotlitTheme.surface(root.dark-theme);
-          clip: true;
+        LibraryDivider {
+          width: root.panel-gap;
+          dark-theme: root.dark-theme;
+          enabled: !root.show-settings;
+          dragged(delta) => { root.custom-library-width = clamp(root.library-panel-width - delta, root.library-min-width, root.library-max-width); }
+          reset => { root.custom-library-width = 0px; }
+        }
 
-          VerticalLayout {
-            width: parent.width;
-            height: parent.height;
-            padding: root.panel-padding;
-            spacing: root.library-section-spacing;
-
-            HorizontalLayout {
-              height: root.library-header-height;
-              spacing: 8px;
-
-              VerticalLayout {
-                spacing: 2px;
-                horizontal-stretch: 1;
-
-                Heading {
-                  text: @tr("Library");
-                  dark-theme: root.dark-theme;
-                  size: 18;
-                  height: 22px;
-                }
-
-                BodyText {
-                  text: root.favorites-only-enabled ? root.favorite-summary : root.library-summary;
-                  dark-theme: root.dark-theme;
-                  height: 16px;
-                }
-              }
-
-              Rectangle {
-                width: root.library-header-tools-width;
-                height: root.library-header-height;
-                horizontal-stretch: 0;
-                background: SpotlitTheme.clear();
-
-                HorizontalLayout {
-                  y: (parent.height - root.library-header-tool-size) / 2;
-                  height: root.library-header-tool-size;
-                  spacing: root.library-header-tool-gap;
-
-                  LibraryHeaderButton {
-                    icon: @image-url("../../resources/icons/refresh.svg");
-                    label: @tr("Refresh Library");
-                    tooltip: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
-                    tooltip-width: root.refresh-pending ? 78px : 62px;
-                    enabled: root.library-commandable;
-                    busy: root.refresh-pending;
-                    dark-theme: root.dark-theme;
-                    width: root.library-header-tool-size;
-                    height: root.library-header-tool-size;
-                    clicked => {
-                      root.request-refresh();
-                    }
-                  }
-
-                  LibraryHeaderButton {
-                    icon: @image-url("../../resources/icons/import.svg");
-                    label: @tr("Import Wallpaper");
-                    tooltip: root.import-pending ? @tr("Opening") : @tr("Import");
-                    tooltip-width: root.import-pending ? 62px : 56px;
-                    enabled: root.library-commandable;
-                    busy: root.import-pending;
-                    dark-theme: root.dark-theme;
-                    width: root.library-header-tool-size;
-                    height: root.library-header-tool-size;
-                    clicked => {
-                      root.request-import();
-                    }
-                  }
-
-                  ActionSeparator {
-                    height: root.library-header-tool-size;
-                    line-height: 20px;
-                    dark-theme: root.dark-theme;
-                  }
-
-                  LibraryHeaderButton {
-                    icon: @image-url("../../resources/icons/settings.svg");
-                    label: @tr("Settings");
-                    tooltip: @tr("Settings");
-                    tooltip-width: 64px;
-                    tooltip-align-end: true;
-                    enabled: root.settings-openable;
-                    busy: root.settings-operation-pending || root.settings-owned-external-action-pending;
-                    clickable-while-busy: true;
-                    dark-theme: root.dark-theme;
-                    width: root.library-header-tool-size;
-                    height: root.library-header-tool-size;
-                    clicked => {
-                      root.open-settings();
-                    }
-                  }
-                }
-              }
-            }
-
-            HorizontalLayout {
-              height: root.library-filter-height;
-              spacing: 8px;
-
-              FilterTabs {
-                favorites-only: root.favorites-only-enabled;
-                enabled: root.library-filter-commandable;
-                dark-theme: root.dark-theme;
-                changed(favorites-only) => {
-                  root.select-library-filter(favorites-only);
-                }
-              }
-
-              Rectangle {
-                background: SpotlitTheme.clear();
-              }
-            }
-
-            Rule {
-              dark-theme: root.dark-theme;
-            }
-
-            if !root.favorites-only-enabled && root.wallpapers.length > 0: WallpaperList {
-              items: root.wallpapers;
-              assistive-label: @tr("All Wallpapers");
-              enabled: !root.show-settings;
-              favorite-action-enabled: !root.favorite-command-blocked;
-              favorite-pending-id: root.favorite-pending-id;
-              removing-wallpaper-id: root.removing-wallpaper-id;
-              dark-theme: root.dark-theme;
-              selected-id: root.has-selection ? root.selected-wallpaper.id : root.current-id;
-              current-id: root.current-id;
-              width: root.library-panel-width - root.panel-padding * 2;
-              height: root.library-list-height;
-              selected(item) => {
-                root.select-wallpaper(item);
-              }
-              favorite-toggled(id, favorite) => {
-                root.request-favorite-toggle(id, favorite);
-              }
-            }
-
-            if !root.favorites-only-enabled && root.has-active-wallpaper && root.wallpapers.length == 0: EmptyState {
-              title: @tr("No Wallpapers");
-              body: "";
-              primary-action-text: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
-              secondary-action-text: root.import-pending ? @tr("Opening") : @tr("Import");
-              primary-action-enabled: root.library-commandable;
-              secondary-action-enabled: root.library-commandable;
-              primary-action-busy: root.refresh-pending;
-              secondary-action-busy: root.import-pending;
-              dark-theme: root.dark-theme;
-              content-height: 66px;
-              width: root.library-panel-width - root.panel-padding * 2;
-              height: root.library-list-height;
-              primary-action-clicked => {
-                root.request-refresh();
-              }
-              secondary-action-clicked => {
-                root.request-import();
-              }
-            }
-
-            if root.favorites-only-enabled && root.favorite-wallpapers.length > 0: WallpaperList {
-              items: root.favorite-wallpapers;
-              assistive-label: @tr("Favorite Wallpapers");
-              enabled: !root.show-settings;
-              favorite-action-enabled: !root.favorite-command-blocked;
-              favorite-pending-id: root.favorite-pending-id;
-              removing-wallpaper-id: root.removing-wallpaper-id;
-              dark-theme: root.dark-theme;
-              selected-id: root.has-selection ? root.selected-wallpaper.id : root.current-id;
-              current-id: root.current-id;
-              width: root.library-panel-width - root.panel-padding * 2;
-              height: root.library-list-height;
-              selected(item) => {
-                root.select-wallpaper(item);
-              }
-              favorite-toggled(id, favorite) => {
-                root.request-favorite-toggle(id, favorite);
-              }
-            }
-
-            if root.favorites-only-enabled && root.favorite-wallpapers.length == 0: EmptyState {
-              title: @tr("No Favorites");
-              body: "";
-              primary-action-text: @tr("Show All");
-              primary-action-enabled: root.library-filter-commandable;
-              dark-theme: root.dark-theme;
-              content-height: 66px;
-              width: root.library-panel-width - root.panel-padding * 2;
-              height: root.library-list-height;
-              primary-action-clicked => {
-                if root.library-filter-blocked {
-                  return;
-                }
-                root.select-library-filter(false);
-              }
-            }
-          }
-          }
+        library := LibraryPane {
+          width: root.library-panel-width;
+          enabled: !root.show-settings;
+          dark-theme: root.dark-theme;
+          library-items: root.library-items;
+          favorites-only-enabled: root.favorites-only-enabled;
+          library-commandable: root.library-commandable;
+          library-filter-commandable: root.library-filter-commandable;
+          settings-openable: root.settings-openable;
+          settings-busy: root.settings-operation-pending || root.settings-owned-external-action-pending;
+          refresh-pending: root.refresh-pending;
+          import-pending: root.import-pending;
+          can-favorite: !root.favorite-command-blocked;
+          has-active-wallpaper: root.has-active-wallpaper;
+          library-summary: root.library-summary;
+          favorite-summary: root.favorite-summary;
+          selected-id: root.active-wallpaper-id;
+          daily-id: root.current-is-daily ? root.current-id : "";
+          last-applied-id: root.last-applied-id;
+          last-applied-time: root.last-applied-time;
+          favorite-pending-id: root.favorite-pending-id;
+          removing-wallpaper-id: root.removing-wallpaper-id;
+          request-refresh => { root.request-refresh(); }
+          request-import => { root.request-import(); }
+          open-settings => { root.open-settings(); }
+          focus-main-workspace => { root.focus-main-workspace(); }
+          select-library-filter(favorites) => { root.select-library-filter(favorites); }
+          select-wallpaper(item) => { root.select-wallpaper(item); }
+          request-favorite-toggle(id, favorite) => { root.request-favorite-toggle(id, favorite); }
+          viewport-reported(rows) => { root.library-viewport = rows; }
         }
       }
     }
-
 
     settings-modal := SettingsModal {
       width: parent.width;
@@ -1310,161 +759,148 @@ export component MainWindow inherits Window {
       open: root.show-settings;
       active-settings-page <=> root.settings-page;
       pending-clean-cache <=> root.pending-clean-cache;
+      history-change <=> root.history-change;
       clean-cache-pending <=> root.clean-cache-pending;
       external-action-pending: root.settings-owned-external-action-pending;
-      external-action-key: root.settings-owned-external-action-pending ? root.external-action-key : "";
       settings-save-pending: root.settings-save-pending;
       feedback-text: root.effective-settings-feedback-text;
-      show-diagnostics <=> root.show-diagnostics;
-      diagnostics-enabled: root.diagnostics-enabled;
       dark-theme: root.dark-theme;
-      auto-sync-enabled: root.auto-sync-enabled;
-      lock-screen-apply-available: root.lock-screen-apply-available;
-      gnome-integration-visible: root.gnome-integration-visible;
-      gnome-integration-state-text: root.gnome-integration-state-text;
-      gnome-integration-update-available: root.gnome-integration-update-available;
-      daily-bing-available: root.daily-bing-available;
-      lock-screen-blur-text: root.lock-screen-blur-text;
-      lock-screen-display-text: root.lock-screen-display-text;
-      lock-screen-wallpaper-info-enabled: root.lock-screen-wallpaper-info-enabled;
-      start-at-login-enabled: root.start-at-login-enabled;
-      keep-running-in-background-enabled: root.keep-running-in-background-enabled;
-      automatic-update-checks-enabled: root.automatic-update-checks-enabled;
-      update-proxy-mode: root.update-proxy-mode;
-      update-proxy-url: root.update-proxy-url;
-      language-code: root.language-code;
-      caption-language: root.caption-language;
-      bing-quality: root.bing-quality;
-      wallpaper-source-text: root.wallpaper-source-text;
-      sync-interval-text: root.sync-interval-text;
-      history-limit-text: root.history-limit-text;
-      theme-text: root.theme-text;
-      update-status-text: root.update-status-text;
-      update-status-kind: root.update-status-kind;
-      update-action-kind: root.update-action-kind;
-      diagnostics-startup: root.diagnostics-startup;
-      diagnostics-first-scan: root.diagnostics-first-scan;
-      diagnostics-first-snapshot: root.diagnostics-first-snapshot;
-      diagnostics-current-preview: root.diagnostics-current-preview;
-      diagnostics-thumbnails: root.diagnostics-thumbnails;
       close-requested => { root.close-settings(); }
-      clean-cache-requested => {
-        if root.begin-clean-cache() {
-          root.clean-cache-requested();
+
+      if root.show-settings && root.settings-page == SettingsPage.wallpaper: WallpaperPage {
+        page-width: settings-modal.page-content-width;
+        dark-theme: root.dark-theme;
+        controls-enabled: !root.settings-operation-pending;
+        auto-sync-enabled: root.auto-sync-enabled;
+        lock-screen-state: root.lock-screen-state;
+        can-apply: root.lock-screen-apply-available;
+        gnome-integration-update-available: root.gnome-integration-update-available;
+        daily-bing-available: root.daily-bing-available;
+        lock-screen-blur: root.lock-screen-blur;
+        lock-screen-display: root.lock-screen-display;
+        lock-screen-wallpaper-info-enabled: root.lock-screen-wallpaper-info-enabled;
+        caption-language: root.caption-language;
+        wallpaper-source: root.wallpaper-source;
+        sync-interval: root.sync-interval;
+        auto-sync-changed(enabled) => { if root.begin-settings-save() { root.auto-sync-changed(enabled); } }
+        gnome-integration-install-requested => { if root.begin-settings-save() { root.gnome-integration-install-requested(); } }
+        gnome-integration-enabled-changed(enabled) => { if root.begin-settings-save() { root.gnome-integration-enabled-changed(enabled); } }
+        lock-screen-blur-selected(mode) => { if root.begin-settings-save() { root.lock-screen-blur-selected(mode); } }
+        lock-screen-display-selected(mode) => { if root.begin-settings-save() { root.lock-screen-display-selected(mode); } }
+        lock-screen-wallpaper-info-changed(enabled) => { if root.begin-settings-save() { root.lock-screen-wallpaper-info-changed(enabled); } }
+        caption-language-selected(language) => { if root.begin-settings-save() { root.caption-language-selected(language); } }
+        wallpaper-source-selected(source) => { if root.begin-settings-save() { root.wallpaper-source-selected(source); } }
+        sync-interval-selected(minutes) => { if root.begin-settings-save() { root.sync-interval-selected(minutes); } }
+      }
+
+      if root.show-settings && root.settings-page == SettingsPage.storage: StoragePage {
+        page-width: settings-modal.page-content-width;
+        dark-theme: root.dark-theme;
+        controls-enabled: !root.settings-operation-pending;
+        pending-clean-cache <=> root.pending-clean-cache;
+        clean-cache-pending: root.clean-cache-pending;
+        external-action-pending: root.settings-owned-external-action-pending;
+        external-action-key: root.settings-owned-external-action-pending ? root.external-action-key : "";
+        bing-history-days: root.bing-history-days;
+        archive-status: root.archive-status;
+        bing-quality: root.bing-quality;
+        history-limit: root.history-limit;
+        daily: root.current-is-daily;
+        cleanup-count: root.has-current ? max(0, root.wallpapers.length - root.favorite-wallpapers.length - (root.current-favorite ? 0 : 1)) : 0;
+        folder-actions-enabled: !root.settings-operation-pending && !root.settings-owned-external-action-pending;
+        history-change <=> root.history-change;
+        clear-cache-confirmation-requested => { settings-modal.clear-cache-confirmation(); }
+        clean-cache-requested => {
+          if root.begin-clean-cache() {
+            root.clean-cache-requested();
+          }
+        }
+        bing-history-days-selected(days) => { if root.begin-settings-save() { root.bing-history-days-selected(days); } }
+        archive-requested(download) => { root.archive-requested(download); }
+        archive-cancelled => { root.archive-cancelled(); }
+        bing-quality-selected(quality) => { if root.begin-settings-save() { root.bing-quality-selected(quality); } }
+        history-limit-selected(limit, count) => {
+          if root.begin-settings-save() {
+            root.clear-cache-confirmation();
+            root.history-limit-selected(limit, count);
+          }
+        }
+        open-data-folder-requested => {
+          if root.begin-external-action(@tr("Opening data folder"), "data-folder") {
+            root.open-data-folder-requested();
+          }
+        }
+        open-favorites-folder-requested => {
+          if root.begin-external-action(@tr("Opening favorites folder"), "favorites-folder") {
+            root.open-favorites-folder-requested();
+          }
+        }
+        open-logs-folder-requested => {
+          if root.begin-external-action(@tr("Opening logs folder"), "logs-folder") {
+            root.open-logs-folder-requested();
+          }
         }
       }
-      auto-sync-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.auto-sync-changed(enabled);
+
+      if root.show-settings && root.settings-page == SettingsPage.app: AppearancePage {
+        page-width: settings-modal.page-content-width;
+        dark-theme: root.dark-theme;
+        controls-enabled: !root.settings-operation-pending;
+        show-diagnostics <=> root.show-diagnostics;
+        diagnostics-enabled: root.diagnostics-enabled;
+        start-at-login-enabled: root.start-at-login-enabled;
+        keep-running-in-background-enabled: root.keep-running-in-background-enabled;
+        language-code: root.language-code;
+        theme: root.theme;
+        diagnostics-startup: root.diagnostics-startup;
+        diagnostics-first-scan: root.diagnostics-first-scan;
+        diagnostics-first-snapshot: root.diagnostics-first-snapshot;
+        diagnostics-current-preview: root.diagnostics-current-preview;
+        diagnostics-thumbnails: root.diagnostics-thumbnails;
+        start-at-login-changed(enabled) => { if root.begin-settings-save() { root.start-at-login-changed(enabled); } }
+        keep-running-in-background-changed(enabled) => { if root.begin-settings-save() { root.keep-running-in-background-changed(enabled); } }
+        language-selected(language) => { if root.begin-settings-save() { root.language-selected(language); } }
+        theme-selected(theme) => { if root.begin-settings-save() { root.theme-selected(theme); } }
+      }
+
+      updates := UpdatesPage {
+        visible: root.show-settings && root.settings-page == SettingsPage.updates;
+        page-width: settings-modal.page-content-width;
+        dark-theme: root.dark-theme;
+        controls-enabled: !root.settings-operation-pending;
+        external-action-pending: root.settings-owned-external-action-pending;
+        external-action-key: root.settings-owned-external-action-pending ? root.external-action-key : "";
+        automatic-update-checks-enabled: root.automatic-update-checks-enabled;
+        update-proxy-mode: root.update-proxy-mode;
+        update-proxy-url: root.update-proxy-url;
+        update-status-text: root.update-status-text;
+        update-status-kind: root.update-status-kind;
+        update-transfer: root.update-transfer;
+        update-action-kind: root.update-action-kind;
+        automatic-update-checks-changed(enabled) => { if root.begin-settings-save() { root.automatic-update-checks-changed(enabled); } }
+        close-requested => { root.close-settings(); }
+        edit-resumed => { root.focus-settings-dialog(); }
+        update-proxy-saved(mode, url) => {
+          if root.begin-settings-save() {
+            root.close-after-proxy-save = updates.confirm-close;
+            root.update-proxy-saved(mode, url);
+          }
         }
-      }
-      gnome-integration-install-requested => {
-        if root.begin-settings-save() {
-          root.gnome-integration-install-requested();
+        update-check-requested => {
+          root.update-check-requested();
         }
-      }
-      gnome-integration-enabled-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.gnome-integration-enabled-changed(enabled);
-        }
-      }
-      lock-screen-blur-selected(mode) => {
-        if root.begin-settings-save() {
-          root.lock-screen-blur-selected(mode);
-        }
-      }
-      lock-screen-display-selected(mode) => {
-        if root.begin-settings-save() {
-          root.lock-screen-display-selected(mode);
-        }
-      }
-      lock-screen-wallpaper-info-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.lock-screen-wallpaper-info-changed(enabled);
-        }
-      }
-      caption-language-selected(language) => {
-        if root.begin-settings-save() { root.caption-language-selected(language); }
-      }
-      bing-quality-selected(quality) => {
-        if root.begin-settings-save() {
-          root.bing-quality-selected(quality);
-        }
-      }
-      wallpaper-source-selected(source) => {
-        if root.begin-settings-save() {
-          root.wallpaper-source-selected(source);
-        }
-      }
-      start-at-login-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.start-at-login-changed(enabled);
-        }
-      }
-      keep-running-in-background-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.keep-running-in-background-changed(enabled);
-        }
-      }
-      automatic-update-checks-changed(enabled) => {
-        if root.begin-settings-save() {
-          root.automatic-update-checks-changed(enabled);
-        }
-      }
-      update-proxy-saved(mode, url) => {
-        if root.begin-settings-save() {
-          root.update-proxy-saved(mode, url);
-        }
-      }
-      language-selected(language) => {
-        if root.begin-settings-save() {
-          root.language-selected(language);
-        }
-      }
-      history-limit-selected(limit) => {
-        if root.begin-settings-save() {
-          root.history-limit-selected(limit);
-        }
-      }
-      sync-interval-selected(minutes) => {
-        if root.begin-settings-save() {
-          root.sync-interval-selected(minutes);
-        }
-      }
-      theme-selected(theme) => {
-        if root.begin-settings-save() {
-          root.theme-selected(theme);
-        }
-      }
-      open-data-folder-requested => {
-        if root.begin-external-action(@tr("Opening data folder"), "data-folder") {
-          root.open-data-folder-requested();
-        }
-      }
-      open-favorites-folder-requested => {
-        if root.begin-external-action(@tr("Opening favorites folder"), "favorites-folder") {
-          root.open-favorites-folder-requested();
-        }
-      }
-      open-logs-folder-requested => {
-        if root.begin-external-action(@tr("Opening logs folder"), "logs-folder") {
-          root.open-logs-folder-requested();
-        }
-      }
-      update-check-requested => {
-        root.update-check-requested();
-      }
-      update-action-requested => {
-        if root.update-action-kind == "view" {
-          if root.begin-external-action(@tr("Opening release page"), "update-release") {
+        update-action-requested => {
+          if root.update-action-kind == UpdateAction.view {
+            if root.begin-external-action(@tr("Opening release page"), "update-release") {
+              root.update-action-requested();
+            }
+          } else {
             root.update-action-requested();
           }
-        } else {
-          root.update-action-requested();
         }
       }
     }
-}
+  }
 }
 
 export component SpotlitTray inherits SystemTrayIcon {

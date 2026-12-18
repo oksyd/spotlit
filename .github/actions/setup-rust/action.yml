@@ -1,5 +1,10 @@
 name: Set up Rust
-description: Install and select the Rust version declared in Cargo.toml.
+description: Install the Rust version declared in Cargo.toml and cache Cargo downloads.
+
+inputs:
+  components:
+    description: Additional Rust components to install, separated by commas.
+    default: ""
 
 outputs:
   version:
@@ -24,8 +29,20 @@ runs:
       shell: bash
       env:
         RUSTUP_TOOLCHAIN: ${{ steps.version.outputs.version }}
+        COMPONENTS: ${{ inputs.components }}
       run: |
-        rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal --component rustfmt --component clippy --no-self-update
+        rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal --no-self-update \
+          ${COMPONENTS:+--component "${COMPONENTS}"}
         echo "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN}" >> "${GITHUB_ENV}"
         rustc --version
         cargo --version
+
+    - name: Cache Cargo downloads
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-downloads-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: cargo-downloads-${{ runner.os }}-

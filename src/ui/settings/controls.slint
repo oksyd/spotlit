@@ -1,0 +1,44 @@
+import { ComboBox } from "std-widgets.slint";
+import { Segment, SegmentGroup } from "../foundation.slint";
+
+export component ChoiceField inherits ComboBox {
+  width: 254px;
+  height: 34px;
+}
+
+export component ChoiceSegments inherits SegmentGroup {
+  in property <[string]> options;
+  in property <int> current-index;
+  in property <string> option-id-prefix;
+  in property <length> last-option-width;
+  private property <length> slot-width: (root.width - 2px - (root.last-option-width > 0px ? root.last-option-width + 2px : 0px))
+    / max(1, root.options.length - (root.last-option-width > 0px ? 1 : 0)) - 2px;
+  in property <bool> enabled: true;
+  callback chosen(int);
+  width: 254px;
+
+  for option[i] in root.options: Segment {
+    width: root.last-option-width > 0px && i == root.options.length - 1 ? root.last-option-width : root.slot-width;
+    grouped: true;
+    accessible-id: root.option-id-prefix == "" ? "" : root.option-id-prefix + i;
+    text: option;
+    context: root.label;
+    dark-theme: root.dark-theme;
+    enabled: root.enabled;
+    selected: root.current-index == i;
+    clicked => { root.chosen(i); }
+  }
+}
+
+export component LanguageChoice inherits ChoiceField {
+  in property <string> default-code;
+  in property <string> default-label;
+  in property <string> language-code;
+  callback language-chosen(string);
+
+  model: [root.default-label, "English", "简体中文", "Deutsch"];
+  current-index: root.language-code == "en" ? 1 : root.language-code == "zh-CN" ? 2 : root.language-code == "de" ? 3 : 0;
+  selected => {
+    root.language-chosen(self.current-index == 1 ? "en" : self.current-index == 2 ? "zh-CN" : self.current-index == 3 ? "de" : root.default-code);
+  }
+}

@@ -294,3 +294,13 @@ fn file_stem_slug(value: &str) -> String {
 
     slug.trim_matches('-').to_string()
 }
+pub(crate) fn bing_identity(base: &str) -> Option<(&str, &str)> {
+    let id = base.strip_prefix("/th?id=OHR.")?.split('&').next()?;
+    let (slug, edition) = id.rsplit_once('_')?;
+    let market = edition.trim_end_matches(|c: char| c.is_ascii_digit());
+    (!slug.is_empty()
+        && slug.bytes().all(|c| c.is_ascii_alphanumeric())
+        && market.len() == 5
+        && edition.len() > market.len())
+    .then_some((slug, market))
+}

@@ -1,6 +1,34 @@
+export struct LibraryViewport { first: int, count: int }
+export struct HistoryLimitChange { limit: int, count: int }
+
+export enum LockScreenState { native, unavailable, not-installed, sign-out-required, disabled, ready }
+export enum WallpaperPolicy { desktop, daily-bing, library, favorites }
+export enum UiTheme { system, light, dark }
+export enum BlurPolicy { system, soft, clear }
+export enum DisplayPolicy { system, plugged-in, always }
+export enum SettingsPage { wallpaper, storage, app, updates }
+export enum UpdateAction { check, view, download, install, restart, none }
+export enum UpdateStatus {
+  not-checked, current, checking, no-release, available, downloading, ready,
+  installing, installed, up-to-date, check-failed, download-failed, install-failed,
+}
+
+export struct PreviewContent {
+  title: string,
+  caption: string,
+  details: string,
+  path: string,
+  image: image,
+  ready: bool,
+  loading-text: string,
+  favorite: bool,
+}
+
 export struct WallpaperItem {
   id: string,
   title: string,
+  list_subtitle: string,
+  search_text: string,
   details: string,
   caption: string,
   image_path: string,
@@ -9,4 +37,13 @@ export struct WallpaperItem {
   thumbnail: image,
   thumbnail_ready: bool,
   favorite: bool,
+}
+
+export struct UpdateTransfer {
+  percent: int,
+  amount: string,
+  speed: string,
+}
+export struct ArchiveStatus {
+  phase: string, total: int, processed: int, added: int, failed: int, unavailable: int, limited: int,
 }

@@ -2,7 +2,7 @@
 
 mod bing;
 mod desktop_wallpaper;
-mod display;
+pub(super) mod display;
 mod file_dialog;
 mod gnome_extension;
 mod paths;

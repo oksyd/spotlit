@@ -1,0 +1,211 @@
+import { ScrollView } from "std-widgets.slint";
+import { Heading, ModalHeaderButton, Rule, SettingsNavButton } from "../foundation.slint";
+import { HistoryLimitChange, SettingsPage } from "../models.slint";
+import { SpotlitTheme } from "../theme.slint";
+
+export component SettingsModal inherits FocusScope {
+  in-out property <bool> open: false;
+  in-out property <bool> pending-clean-cache: false;
+  in-out property <bool> clean-cache-pending: false;
+  in-out property <SettingsPage> active-settings-page: SettingsPage.wallpaper;
+  in property <bool> external-action-pending: false;
+  in property <bool> settings-save-pending: false;
+  in property <bool> dark-theme: false;
+  in property <string> feedback-text: "";
+  private property <length> modal-margin: 18px;
+  private property <length> modal-width: min(792px, root.width - root.modal-margin * 2);
+  private property <length> modal-height: min(568px, root.height - root.modal-margin * 2);
+  private property <length> modal-padding: 16px;
+  private property <length> header-height: 32px;
+  private property <length> section-spacing: 12px;
+  private property <length> rule-height: 1px;
+  private property <length> content-height: root.modal-height
+    - root.modal-padding * 2
+    - root.header-height
+    - root.rule-height
+    - root.section-spacing * 2;
+  private property <length> content-width: root.modal-width - root.modal-padding * 2 - 8px;
+  private property <length> sidebar-width: min(188px, root.modal-width - 550px);
+  private property <length> sidebar-gap: 16px;
+  private property <length> sidebar-divider-width: 1px;
+  private property <length> page-right-gutter: 12px;
+  private property <length> page-viewport-width: root.content-width - root.sidebar-width - root.sidebar-gap * 2 - root.sidebar-divider-width;
+  out property <length> page-content-width: root.page-viewport-width - root.page-right-gutter;
+  private property <[SettingsPage]> pages: [SettingsPage.wallpaper, SettingsPage.storage, SettingsPage.app, SettingsPage.updates];
+
+  pure function page-title(page: SettingsPage) -> string {
+    if page == SettingsPage.storage { return @tr("Library & Storage"); }
+    if page == SettingsPage.app { return @tr("General"); }
+    if page == SettingsPage.updates { return @tr("Software Updates"); }
+    return @tr("Wallpaper & Lock Screen");
+  }
+
+  private property <bool> modal-busy: root.settings-save-pending || root.clean-cache-pending;
+  callback close-requested();
+  in-out property <HistoryLimitChange> history-change;
+
+  public function clear-cache-confirmation() {
+    if root.pending-clean-cache || root.history-change.count > 0 {
+      root.history-change = { limit: 0, count: 0 };
+      root.pending-clean-cache = false;
+      root.focus();
+    }
+  }
+
+  function close-modal() {
+    if root.modal-busy {
+      return;
+    }
+
+    root.clear-cache-confirmation();
+    root.close-requested();
+  }
+
+  enabled: root.open;
+  changed open => { if root.open { settings-scroll.content-y = 0px; } }
+  focus-on-click: false;
+  focus-on-tab-navigation: false;
+  capture-key-pressed(event) => {
+    if event.text == Key.Escape {
+      if root.pending-clean-cache || root.history-change.count > 0 {
+        root.clear-cache-confirmation();
+      } else if !root.modal-busy {
+        root.close-modal();
+      }
+      return accept;
+    }
+    return reject;
+  }
+
+  visible: root.open;
+  Rectangle {
+    width: parent.width;
+    height: parent.height;
+    background: SpotlitTheme.modal_backdrop(root.dark-theme);
+
+    touch-close := TouchArea {
+      width: parent.width;
+      height: parent.height;
+      clicked => {
+        if root.pending-clean-cache || root.history-change.count > 0 {
+          root.clear-cache-confirmation();
+        } else if !root.modal-busy {
+          root.close-modal();
+        }
+      }
+    }
+
+    Rectangle {
+      x: (parent.width - self.width) / 2;
+      y: (parent.height - self.height) / 2;
+      accessible-id: "settings-dialog";
+      width: root.modal-width;
+      height: root.modal-height;
+      border-radius: 8px;
+      border-width: 1px;
+      border-color: SpotlitTheme.border_muted(root.dark-theme);
+      background: SpotlitTheme.surface(root.dark-theme);
+      clip: true;
+      accessible-role: AccessibleRole.groupbox;
+      accessible-label: @tr("Settings");
+      accessible-description: root.modal-busy ? @tr("Settings operation in progress.") : root.external-action-pending ? @tr("External action in progress. Settings can be closed.") : root.pending-clean-cache ? @tr("Press Escape to cancel history cleanup.") : @tr("Press Escape to close settings.");
+
+      touch-modal := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => {}
+      }
+
+      VerticalLayout {
+        padding: root.modal-padding;
+        spacing: root.section-spacing;
+
+        HorizontalLayout {
+          height: root.header-height;
+          spacing: 10px;
+
+          Heading {
+            text: @tr("Settings");
+            dark-theme: root.dark-theme;
+            size: 20;
+            height: root.header-height;
+          }
+
+          Text {
+            text: root.feedback-text;
+            horizontal-stretch: 1;
+            height: root.header-height;
+            color: SpotlitTheme.text_feedback(root.dark-theme);
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+          }
+
+          ModalHeaderButton {
+            accessible-id: "settings-close";
+            icon: @image-url("../../../resources/icons/close.svg");
+            label: root.modal-busy ? @tr("Operation in Progress") : @tr("Close Settings");
+            tooltip: root.modal-busy ? @tr("Busy") : @tr("Close");
+            tooltip-width: root.modal-busy ? 48px : 52px;
+            enabled: !root.modal-busy;
+            dark-theme: root.dark-theme;
+            clicked => {
+              root.close-modal();
+            }
+          }
+        }
+
+        Rule {
+          dark-theme: root.dark-theme;
+        }
+
+        HorizontalLayout {
+          height: root.content-height;
+          spacing: root.sidebar-gap;
+
+          VerticalLayout {
+            width: root.sidebar-width;
+            spacing: 3px;
+            accessible-role: groupbox;
+            accessible-label: @tr("Settings Category");
+
+            for page in root.pages: SettingsNavButton {
+              width: root.sidebar-width;
+              accessible-id: page == SettingsPage.storage ? "nav-storage" : page == SettingsPage.app ? "nav-app"
+                : page == SettingsPage.updates ? "nav-updates" : "nav-wallpaper";
+              text: root.page-title(page);
+              selected: root.active-settings-page == page;
+              enabled: !root.modal-busy;
+              dark-theme: root.dark-theme;
+              clicked => {
+                root.clear-cache-confirmation();
+                root.active-settings-page = page;
+              }
+            }
+          }
+
+          Rectangle {
+            width: root.sidebar-divider-width;
+            height: root.content-height;
+            background: SpotlitTheme.border_subtle(root.dark-theme);
+          }
+
+          settings-scroll := ScrollView {
+            in property <SettingsPage> page: root.active-settings-page;
+            changed page => { self.content-y = 0px; }
+            height: root.content-height;
+            content-width: root.page-viewport-width;
+
+            VerticalLayout {
+              width: root.page-content-width;
+              alignment: start;
+              @children
+            }
+          }
+        }
+      }
+    }
+  }
+}

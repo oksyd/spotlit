@@ -3,6 +3,7 @@ mod bridge;
 mod command;
 mod core;
 mod diagnostics;
+mod http;
 mod i18n;
 mod image_cache;
 mod logging;

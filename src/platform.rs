@@ -1,3 +1,5 @@
+mod bing;
+pub(crate) mod bing_history;
 use std::sync::Mutex;
 use std::{
     path::{Path, PathBuf},

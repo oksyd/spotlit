@@ -1,0 +1,264 @@
+import { ProgressIndicator } from "std-widgets.slint";
+import { Button, FolderActionButton, SettingRow, SettingsHint, SettingsSection } from "../foundation.slint";
+import { ArchiveStatus, HistoryLimitChange } from "../models.slint";
+import { ChoiceField, ChoiceSegments } from "controls.slint";
+
+export component StoragePage inherits VerticalLayout {
+  in property <length> page-width: 460px;
+  in property <bool> dark-theme: false;
+  in property <bool> controls-enabled: true;
+  in-out property <bool> pending-clean-cache: false;
+  in property <bool> clean-cache-pending: false;
+  in property <bool> external-action-pending: false;
+  in property <string> external-action-key: "";
+  in property <int> bing-history-days: 7;
+  in property <ArchiveStatus> archive-status;
+  in property <string> bing-quality: "auto";
+  in property <int> history-limit: 250;
+  in property <bool> folder-actions-enabled: true;
+  in property <int> cleanup-count;
+  in property <bool> daily;
+  private property <[int]> limits: [100, 250, 500, 0];
+  private property <length> cache-action-width: 194px;
+  callback clear-cache-confirmation-requested();
+  callback clean-cache-requested();
+  callback bing-history-days-selected(int);
+  callback archive-requested(bool);
+  callback archive-cancelled();
+  callback bing-quality-selected(string);
+  in-out property <HistoryLimitChange> history-change;
+  callback history-limit-selected(int, int);
+  callback open-data-folder-requested();
+  callback open-favorites-folder-requested();
+  callback open-logs-folder-requested();
+
+  width: root.page-width;
+  spacing: 16px;
+
+  archive := SettingsSection {
+    width: root.page-width;
+    title: @tr("Bing wallpapers");
+    context: @tr("US edition");
+    dark-theme: root.dark-theme;
+    private property <string> phase: root.archive-status.phase;
+    private property <bool> active-job: phase == "checking" || phase == "running" || phase == "stopping";
+
+    SettingRow {
+      label: @tr("Download quality");
+      dark-theme: root.dark-theme;
+
+      ChoiceField {
+        width: 298px;
+        accessible-id: "bing-quality";
+        accessible-label: @tr("Bing download quality");
+        enabled: root.controls-enabled && !archive.active-job;
+        model: [@tr("Match display"), "1080p", "UHD 4K"];
+        current-index: root.bing-quality == "uhd" ? 2 : root.bing-quality == "full_hd" ? 1 : 0;
+        selected => {
+          root.clear-cache-confirmation-requested();
+          root.bing-quality-selected(self.current-index == 2 ? "uhd" : self.current-index == 1 ? "full_hd" : "auto");
+        }
+      }
+    }
+    SettingRow {
+      label: @tr("Look back");
+      dark-theme: root.dark-theme;
+      ChoiceField {
+        width: 298px;
+        accessible-label: @tr("Look back");
+        model: [@tr("{} days", 7), @tr("{} days", 30), @tr("{} days", 100)];
+        current-index: root.bing-history-days == 100 ? 2 : root.bing-history-days == 30 ? 1 : 0;
+        enabled: root.controls-enabled && !archive.active-job;
+        selected => { root.clear-cache-confirmation-requested(); root.bing-history-days-selected(self.current-index == 2 ? 100 : self.current-index == 1 ? 30 : 7); }
+      }
+    }
+    SettingRow {
+      label: @tr("Archive");
+      dark-theme: root.dark-theme;
+      Button {
+        width: root.cache-action-width;
+        dark-theme: root.dark-theme;
+        enabled: root.controls-enabled && archive.phase != "checking" && archive.phase != "stopping";
+        accessible-id: "archive-action";
+        text: archive.phase == "ready" ? @tr("Download ({})", root.archive-status.total)
+          : archive.phase == "checking" ? @tr("Checking archive")
+          : archive.phase == "running" || archive.phase == "stopping" ? @tr("Stop download")
+          : @tr("Find missing wallpapers");
+        assistive-label: self.text;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          if archive.phase == "running" { root.archive-cancelled(); }
+          else { root.archive-requested(archive.phase == "ready"); }
+        }
+      }
+    }
+    if archive.phase == "running" || archive.phase == "stopping": ProgressIndicator {
+      progress: root.archive-status.processed / max(1, root.archive-status.total);
+      accessible-label: @tr("Download progress");
+    }
+    if archive.phase == "done" || archive.phase == "stopped" || archive.phase == "running" || archive.phase == "stopping" || archive.phase == "error": SettingsHint {
+      dark-theme: root.dark-theme;
+      text: archive.phase == "error" ? @tr("Could not read the archive. Try again.")
+        : archive.phase == "running" || archive.phase == "stopping" ? @tr("Processed {} of {}", root.archive-status.processed, root.archive-status.total)
+        : root.archive-status.total == 0 ? @tr("No wallpapers to download.")
+        : archive.phase == "stopped" ? @tr("Stopped. Added: {}. Failed: {}.", root.archive-status.added, root.archive-status.failed)
+        : @tr("Added: {}. Failed: {}.", root.archive-status.added, root.archive-status.failed);
+    }
+    if root.archive-status.unavailable > 0: SettingsHint {
+      dark-theme: root.dark-theme;
+      text: @tr("Dates unavailable in the index: {}", root.archive-status.unavailable);
+    }
+    if root.archive-status.limited > 0: SettingsHint {
+      dark-theme: root.dark-theme;
+      text: @tr("Skipped due to the library limit: {}", root.archive-status.limited);
+    }
+  }
+
+  SettingsSection {
+    width: root.page-width;
+    title: @tr("Wallpaper history");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("History limit");
+      dark-theme: root.dark-theme;
+
+      ChoiceSegments {
+        width: 298px;
+        last-option-width: 96px;
+        option-id-prefix: "limit-";
+        label: @tr("Saved Wallpaper Limit");
+        options: ["100", "250", "500", @tr("Unlimited")];
+        current-index: root.history-limit == 100 ? 0 : root.history-limit == 250 ? 1 : root.history-limit == 500 ? 2 : root.history-limit == 0 ? 3 : -1;
+        enabled: root.controls-enabled;
+        dark-theme: root.dark-theme;
+        chosen(index) => {
+          root.clear-cache-confirmation-requested();
+          if root.history-limit != root.limits[index] {
+            root.history-limit-selected(root.limits[index], 0);
+          }
+        }
+      }
+    }
+
+    if root.history-change.count > 0: VerticalLayout {
+      spacing: 6px;
+      SettingsHint {
+        text: @tr("Keep only the latest {} history wallpapers?", root.history-change.limit);
+        dark-theme: root.dark-theme;
+      }
+      HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button {
+          width: 96px;
+          accessible-id: "limit-cancel";
+          text: @tr("Cancel");
+          dark-theme: root.dark-theme;
+          clicked => { root.clear-cache-confirmation-requested(); }
+        }
+        Button {
+          width: root.cache-action-width;
+          accessible-id: "limit-confirm";
+          text: @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.history-change.count);
+          danger: true;
+          dark-theme: root.dark-theme;
+          clicked => { root.history-limit-selected(root.history-change.limit, root.history-change.count); }
+        }
+      }
+    }
+
+    if root.history-change.count == 0: SettingRow {
+      label: @tr("Cleanup");
+      dark-theme: root.dark-theme;
+
+      if root.pending-clean-cache: Button {
+        width: 96px;
+        text: @tr("Cancel");
+        dark-theme: root.dark-theme;
+        clicked => { root.clear-cache-confirmation-requested(); }
+      }
+      Button {
+        accessible-id: "history-clear";
+        text: root.clean-cache-pending ? @tr("Clearing")
+          : root.pending-clean-cache ? @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.cleanup-count)
+          : @tr("Clear wallpaper history");
+        assistive-label: self.text;
+        enabled: root.controls-enabled && root.cleanup-count > 0 && !archive.active-job;
+        busy: root.clean-cache-pending;
+        cancel-enabled: root.pending-clean-cache;
+        danger: root.pending-clean-cache || root.clean-cache-pending;
+        dark-theme: root.dark-theme;
+        width: root.cache-action-width;
+        cancelled => { root.clear-cache-confirmation-requested(); }
+        clicked => {
+          if root.pending-clean-cache {
+            root.clear-cache-confirmation-requested();
+            root.clean-cache-requested();
+          } else {
+            root.clear-cache-confirmation-requested();
+            root.pending-clean-cache = true;
+          }
+        }
+      }
+    }
+    if root.history-change.count == 0: SettingsHint {
+      text: archive.active-job ? @tr("Cleanup is available after the download finishes.")
+        : root.cleanup-count == 0 ? @tr("No history to clear.")
+        : root.daily ? @tr("Keeps the daily wallpaper and favorites.")
+        : @tr("Keeps the latest wallpaper and favorites.");
+      dark-theme: root.dark-theme;
+    }
+  }
+
+  SettingsSection {
+    width: root.page-width;
+    title: @tr("Folders");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Open folder");
+      row-height: 36px;
+      dark-theme: root.dark-theme;
+
+      FolderActionButton {
+        icon: @image-url("../../../resources/icons/data-folder.svg");
+        text: @tr("Data");
+        assistive-label: @tr("Open Data Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "data-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-data-folder-requested();
+        }
+      }
+
+      FolderActionButton {
+        icon: @image-url("../../../resources/icons/favorites-folder.svg");
+        text: @tr("Favorites");
+        assistive-label: @tr("Open Favorites Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "favorites-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-favorites-folder-requested();
+        }
+      }
+
+      FolderActionButton {
+        icon: @image-url("../../../resources/icons/logs-folder.svg");
+        text: @tr("Logs");
+        assistive-label: @tr("Open Logs Folder");
+        enabled: root.folder-actions-enabled;
+        busy: root.external-action-pending && root.external-action-key == "logs-folder";
+        dark-theme: root.dark-theme;
+        clicked => {
+          root.clear-cache-confirmation-requested();
+          root.open-logs-folder-requested();
+        }
+      }
+    }
+  }
+}

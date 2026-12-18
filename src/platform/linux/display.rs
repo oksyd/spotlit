@@ -3,7 +3,7 @@ use std::process::Command;
 use serde_json::Value;
 
 /// Query the active physical modes, including when Spotlit is running tray-only.
-pub(super) fn needs_uhd() -> Option<bool> {
+pub(crate) fn needs_uhd() -> Option<bool> {
     let output = Command::new("busctl")
         .args([
             "--user",
@@ -26,17 +26,14 @@ pub(super) fn needs_uhd() -> Option<bool> {
 
 fn active_modes_need_uhd(state: &Value) -> Option<bool> {
     // Mutter's monitor tuple contains all supported modes; only is-current is active.
-    let mut active = state["data"][1]
+    let active = state["data"][1]
         .as_array()?
         .iter()
         .filter_map(|monitor| monitor[1].as_array())
         .flatten()
         .filter(|mode| mode[6]["is-current"]["data"].as_bool() == Some(true))
-        .filter_map(|mode| Some((mode[1].as_u64()?, mode[2].as_u64()?)))
-        .filter(|&(w, h)| w > 0 && h > 0)
-        .peekable();
-    active.peek()?;
-    Some(active.any(|(w, h)| w.max(h) > 1920 || w.min(h) > 1080))
+        .filter_map(|mode| Some((mode[1].as_u64()?, mode[2].as_u64()?)));
+    super::super::bing::modes_need_uhd(active)
 }
 
 #[cfg(test)]

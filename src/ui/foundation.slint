@@ -20,17 +20,6 @@ export component BodyText inherits Text {
   overflow: elide;
 }
 
-export component LabelText inherits Text {
-  in property <bool> dark-theme: false;
-
-  color: SpotlitTheme.text_tertiary(root.dark-theme);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0px;
-  vertical-alignment: center;
-  overflow: elide;
-}
-
 export component Rule inherits Rectangle {
   in property <bool> dark-theme: false;
 
@@ -38,35 +27,47 @@ export component Rule inherits Rectangle {
   background: SpotlitTheme.border_subtle(root.dark-theme);
 }
 
-export component SettingsSectionLabel inherits LabelText {
-  height: 14px;
-}
-
 export component SettingsSection inherits VerticalLayout {
   in property <string> title;
-  in property <bool> dark-theme: false;
+  in property <string> context;
+  in property <bool> dark-theme;
 
-  spacing: 7px;
+  spacing: 5px;
 
   HorizontalLayout {
-    height: 16px;
-    spacing: 10px;
-    SettingsSectionLabel {
+    height: 20px;
+    padding-left: 8px;
+    spacing: 8px;
+    Heading {
       text: root.title;
+      size: 14;
+      dark-theme: root.dark-theme;
+      horizontal-stretch: 1;
+    }
+    if root.context != "": BodyText {
+      text: root.context;
+      color: SpotlitTheme.text_tertiary(root.dark-theme);
+      horizontal-alignment: right;
       dark-theme: root.dark-theme;
       horizontal-stretch: 0;
-    }
-    Rectangle {
-      horizontal-stretch: 1;
-      Rule {
-        y: (parent.height - self.height) / 2;
-        width: parent.width;
-        dark-theme: root.dark-theme;
-      }
     }
   }
 
   @children
+}
+
+export component SettingsHint inherits HorizontalLayout {
+  in property <string> text;
+  in property <bool> dark-theme;
+  padding-left: 8px;
+
+  BodyText {
+    text: root.text;
+    dark-theme: root.dark-theme;
+    color: SpotlitTheme.text_tertiary(root.dark-theme);
+    wrap: word-wrap;
+    height: self.preferred-height;
+  }
 }
 
 export component ActionSeparator inherits Rectangle {
@@ -656,7 +657,7 @@ export component SettingsNavButton inherits Rectangle {
     }
   }
 
-  height: 34px;
+  height: 36px;
   border-radius: 4px;
   background: root.selected ? SpotlitTheme.surface_pressed(root.dark-theme)
     : root.enabled && touch.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.clear();
@@ -679,7 +680,7 @@ export component SettingsNavButton inherits Rectangle {
     color: !root.enabled
       ? SpotlitTheme.text_disabled(root.dark-theme)
       : root.selected ? SpotlitTheme.text_primary(root.dark-theme) : SpotlitTheme.text_secondary(root.dark-theme);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: root.selected ? 700 : 500;
     horizontal-alignment: left;
     vertical-alignment: center;
@@ -721,9 +722,8 @@ export component SettingsNavButton inherits Rectangle {
 export component SettingRow inherits Rectangle {
   in property <string> label;
   in property <bool> dark-theme: false;
-  in property <length> label-width: 84px;
   in property <length> left-indent: 8px;
-  in property <length> row-height: 32px;
+  in property <length> row-height: 34px;
 
   height: root.row-height;
   background: SpotlitTheme.clear();
@@ -738,12 +738,8 @@ export component SettingRow inherits Rectangle {
     BodyText {
       text: root.label;
       dark-theme: root.dark-theme;
-      width: root.label-width;
-      horizontal-stretch: 0;
-    }
-
-    Rectangle {
-      background: SpotlitTheme.clear();
+      font-size: 13px;
+      horizontal-stretch: 1;
     }
 
     @children
@@ -829,7 +825,7 @@ export component ToggleRow inherits Rectangle {
     color: !root.enabled
       ? SpotlitTheme.text_disabled(root.dark-theme)
       : SpotlitTheme.text_secondary(root.dark-theme);
-    font-size: 12px;
+    font-size: 13px;
     vertical-alignment: center;
     overflow: elide;
   }
@@ -846,7 +842,7 @@ export component ToggleRow inherits Rectangle {
   }
 
   Switch {
-    x: root.width - root.switch-width - root.inline-padding;
+    x: root.width - root.switch-width;
     y: (root.height - root.switch-height) / 2;
     width: root.switch-width;
     height: root.switch-height;

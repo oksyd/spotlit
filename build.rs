@@ -173,7 +173,11 @@ struct IconImage {
 }
 
 fn render_icon_images() -> BuildResult<Vec<IconImage>> {
-    let tree = usvg::Tree::from_data(LOGO_SVG, &usvg::Options::default())?;
+    let tree = usvg::Tree::from_data(
+        LOGO_SVG,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )?;
     let sizes = [16, 24, 32, 48, 64, 128, 256];
 
     sizes

@@ -1,0 +1,232 @@
+import { BodyText, Button, SettingRow, SettingsHint, SettingsSection, ToggleRow } from "../foundation.slint";
+import { LockScreenState, WallpaperPolicy, BlurPolicy, DisplayPolicy } from "../models.slint";
+import { ChoiceField, ChoiceSegments, LanguageChoice } from "controls.slint";
+
+component ExtensionRow inherits SettingRow {
+  in property <LockScreenState> state;
+  in property <bool> update-available;
+  in property <bool> controls-enabled;
+  callback install-requested();
+  callback enabled-changed(bool);
+
+  accessible-role: groupbox;
+  accessible-id: "extension-status";
+  accessible-label: @tr("GNOME extension");
+  label: @tr("Status");
+  private property <bool> ready: root.state == LockScreenState.ready;
+  private property <bool> missing: root.state == LockScreenState.not-installed;
+  private property <bool> can-enable: root.state == LockScreenState.disabled && !root.update-available;
+
+  BodyText {
+    text: root.ready ? @tr("Ready")
+      : root.missing ? @tr("Not Installed")
+      : root.state == LockScreenState.disabled ? @tr("Disabled")
+      : root.state == LockScreenState.sign-out-required ? @tr("Sign out required") : @tr("Unavailable");
+    width: root.ready ? 104px : 200px;
+    dark-theme: root.dark-theme;
+    horizontal-alignment: right;
+  }
+  if root.missing || root.update-available: Button {
+    width: 112px;
+    accessible-id: "extension-install";
+    text: root.missing ? @tr("Install") : @tr("Update");
+    assistive-label: root.missing ? @tr("Install GNOME Lock Screen Extension") : @tr("Update GNOME Lock Screen Extension");
+    primary: !root.ready;
+    enabled: root.controls-enabled;
+    dark-theme: root.dark-theme;
+    clicked => { root.install-requested(); }
+  }
+  if root.ready || root.can-enable: Button {
+    width: root.ready ? 104px : 112px;
+    accessible-id: "extension-toggle";
+    text: root.ready ? @tr("Disable") : @tr("Enable");
+    assistive-label: root.ready ? @tr("Disable GNOME Lock Screen Extension") : @tr("Enable GNOME Lock Screen Extension");
+    primary: !root.ready;
+    enabled: root.controls-enabled;
+    dark-theme: root.dark-theme;
+    clicked => { root.enabled-changed(root.can-enable); }
+  }
+}
+
+export component WallpaperPage inherits VerticalLayout {
+  in property <length> page-width: 460px;
+  in property <bool> dark-theme: false;
+  in property <bool> controls-enabled: true;
+  in property <bool> auto-sync-enabled: false;
+  in property <LockScreenState> lock-screen-state;
+  in property <bool> can-apply;
+  in property <bool> gnome-integration-update-available: false;
+  in property <bool> daily-bing-available: false;
+  in property <BlurPolicy> lock-screen-blur: BlurPolicy.system;
+  in property <DisplayPolicy> lock-screen-display: DisplayPolicy.system;
+  in property <bool> lock-screen-wallpaper-info-enabled: false;
+  in property <string> caption-language: "original";
+  in property <WallpaperPolicy> wallpaper-source: WallpaperPolicy.desktop;
+  in property <int> sync-interval: 30;
+  callback auto-sync-changed(bool);
+  callback gnome-integration-install-requested();
+  callback gnome-integration-enabled-changed(bool);
+  callback lock-screen-blur-selected(string);
+  callback lock-screen-display-selected(string);
+  callback lock-screen-wallpaper-info-changed(bool);
+  callback caption-language-selected(string);
+  callback wallpaper-source-selected(string);
+  callback sync-interval-selected(int);
+
+  width: root.page-width;
+  spacing: 14px;
+
+  if !root.can-apply: SettingsSection {
+    width: root.page-width;
+    title: @tr("GNOME extension");
+    dark-theme: root.dark-theme;
+
+    ExtensionRow {
+      state: root.lock-screen-state;
+      update-available: root.gnome-integration-update-available;
+      controls-enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      install-requested => { root.gnome-integration-install-requested(); }
+      enabled-changed(enabled) => { root.gnome-integration-enabled-changed(enabled); }
+    }
+    SettingsHint {
+      text: root.lock-screen-state == LockScreenState.sign-out-required ? @tr("Sign out of GNOME and sign back in to load the extension.")
+        : root.lock-screen-state == LockScreenState.unavailable ? @tr("Spotlit cannot reach GNOME Extensions. Check your GNOME session.")
+        : @tr("A separate lock screen wallpaper requires the Spotlit GNOME extension.");
+      dark-theme: root.dark-theme;
+    }
+  }
+
+  SettingsSection {
+    width: root.page-width;
+    title: @tr("Source and rotation");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Wallpaper source");
+      dark-theme: root.dark-theme;
+
+      ChoiceField {
+        accessible-id: "wallpaper-source";
+        accessible-label: @tr("Wallpaper source");
+        enabled: root.controls-enabled;
+        model: root.daily-bing-available
+          ? [@tr("Daily Bing"), @tr("Follow desktop"), @tr("Library rotation"), @tr("Favorites rotation")]
+          : [@tr("Follow desktop"), @tr("Library rotation"), @tr("Favorites rotation")];
+        current-index: root.wallpaper-source == WallpaperPolicy.daily-bing ? 0
+          : (root.daily-bing-available ? 1 : 0) + (root.wallpaper-source == WallpaperPolicy.library ? 1 : root.wallpaper-source == WallpaperPolicy.favorites ? 2 : 0);
+        selected => {
+          let index = self.current-index - (root.daily-bing-available ? 1 : 0);
+          root.wallpaper-source-selected(index < 0 ? "daily_bing" : index == 0 ? "current_desktop" : index == 1 ? "random_library" : "random_favorites");
+        }
+      }
+    }
+
+    if root.wallpaper-source == WallpaperPolicy.library || root.wallpaper-source == WallpaperPolicy.favorites: SettingRow {
+      label: @tr("Rotation interval");
+      dark-theme: root.dark-theme;
+
+      ChoiceSegments {
+        accessible-id: "rotation-interval";
+        label: @tr("Sync interval");
+        dark-theme: root.dark-theme;
+        enabled: root.controls-enabled;
+        options: [@tr("15 min"), @tr("30 min"), @tr("60 min")];
+        current-index: root.sync-interval == 15 ? 0 : root.sync-interval == 60 ? 2 : 1;
+        chosen(index) => { root.sync-interval-selected(index == 0 ? 15 : index == 1 ? 30 : 60); }
+      }
+    }
+
+    ToggleRow {
+      accessible-id: "auto-wallpaper";
+      checked: root.auto-sync-enabled;
+      text: @tr("Automatically change lock screen wallpaper");
+      description: root.can-apply || root.auto-sync-enabled ? @tr("Enabling this changes the wallpaper immediately.") : @tr("Requires an active lock screen extension.");
+      enabled: root.controls-enabled && (root.can-apply || root.auto-sync-enabled);
+      dark-theme: root.dark-theme;
+      toggled(enabled) => {
+        root.auto-sync-changed(enabled);
+      }
+    }
+  }
+
+  if root.lock-screen-state == LockScreenState.ready: SettingsSection {
+    width: root.page-width;
+    title: @tr("Lock screen appearance");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Wallpaper blur");
+      dark-theme: root.dark-theme;
+
+      ChoiceSegments {
+        accessible-id: "lock-blur";
+        label: @tr("Lock Screen Blur");
+        dark-theme: root.dark-theme;
+        enabled: root.controls-enabled;
+        options: [@tr("System"), @tr("Soft"), @tr("Clear")];
+        current-index: root.lock-screen-blur == BlurPolicy.soft ? 1 : root.lock-screen-blur == BlurPolicy.clear ? 2 : 0;
+        chosen(index) => { root.lock-screen-blur-selected(index == 0 ? "system" : index == 1 ? "soft" : "clear"); }
+      }
+    }
+
+    ToggleRow {
+      accessible-id: "show-wallpaper-info";
+      checked: root.lock-screen-wallpaper-info-enabled;
+      description: root.gnome-integration-update-available ? @tr("Update the extension to show wallpaper information.") : "";
+      text: @tr("Show wallpaper information");
+      enabled: root.controls-enabled && !root.gnome-integration-update-available;
+      dark-theme: root.dark-theme;
+      toggled(enabled) => { root.lock-screen-wallpaper-info-changed(enabled); }
+    }
+    if root.lock-screen-wallpaper-info-enabled && !root.gnome-integration-update-available: SettingRow {
+      label: @tr("Description language");
+      dark-theme: root.dark-theme;
+      LanguageChoice {
+        accessible-id: "caption-language";
+        accessible-label: @tr("Description language");
+        enabled: root.controls-enabled;
+        default-code: "original";
+        default-label: @tr("Original");
+        language-code: root.caption-language;
+        language-chosen(code) => { root.caption-language-selected(code); }
+      }
+    }
+  }
+
+  if root.lock-screen-state == LockScreenState.ready: SettingsSection {
+    width: root.page-width;
+    title: @tr("Lock screen display");
+    dark-theme: root.dark-theme;
+
+    SettingRow {
+      label: @tr("Keep screen on while locked");
+      dark-theme: root.dark-theme;
+
+      ChoiceSegments {
+        accessible-id: "lock-display";
+        label: @tr("Keep screen on while locked");
+        dark-theme: root.dark-theme;
+        enabled: root.controls-enabled;
+        options: [@tr("System"), @tr("Plugged in"), @tr("Always")];
+        current-index: root.lock-screen-display == DisplayPolicy.plugged-in ? 1 : root.lock-screen-display == DisplayPolicy.always ? 2 : 0;
+        chosen(index) => { root.lock-screen-display-selected(index == 0 ? "system" : index == 1 ? "keep-on-ac" : "keep-on"); }
+      }
+    }
+  }
+
+  if root.lock-screen-state == LockScreenState.ready: SettingsSection {
+    width: root.page-width;
+    title: @tr("GNOME extension");
+    dark-theme: root.dark-theme;
+
+    ExtensionRow {
+      state: root.lock-screen-state;
+      update-available: root.gnome-integration-update-available;
+      controls-enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      install-requested => { root.gnome-integration-install-requested(); }
+      enabled-changed(enabled) => { root.gnome-integration-enabled-changed(enabled); }
+    }
+  }
+}

@@ -16,6 +16,7 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
   TZ: UTC
@@ -34,13 +35,19 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Rust
         id: rust
         uses: ./.github/actions/setup-rust
+        with:
+          components: rustfmt,clippy
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -55,19 +62,14 @@ jobs:
             libwayland-dev \
             libxkbcommon-dev
 
-      - name: Restore Cargo cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      - name: Cache debug builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
             ~/.cargo/bin/cargo-about
             target/debug
-            target/release
-          key: cargo-${{ runner.os }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-rust-${{ steps.rust.outputs.version }}-
+          key: cargo-debug-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-debug-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Install cargo-about
         if: runner.os == 'Linux'
@@ -113,9 +115,6 @@ jobs:
           ! grep -Eq '^- spotlit ' target/legal/THIRD-PARTY-LICENSES.txt
           grep -Fq "Slint Royalty-free Desktop, Mobile, and Web Applications License" \
             target/legal/THIRD-PARTY-LICENSES.txt
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
 
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings

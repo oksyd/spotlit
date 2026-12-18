@@ -1,0 +1,381 @@
+import { ActionSeparator, BodyText, Button, EmptyState, FavoriteButton, Heading, PreviewToolButton, PrimaryActionButton } from "foundation.slint";
+import { PreviewContent, LockScreenState } from "models.slint";
+import { SpotlitTheme } from "theme.slint";
+
+export component PreviewPane inherits Rectangle {
+  in property <PreviewContent> content;
+  in property <LockScreenState> lock-screen-state;
+  in property <bool> dark-theme;
+  in property <bool> has-wallpaper;
+  in property <bool> has-library;
+  in property <bool> has-selection;
+  in property <bool> daily;
+  in property <bool> last-applied;
+  in property <string> preview-status;
+  in property <bool> details-open;
+  in property <bool> can-toggle-details;
+  in property <bool> can-manage;
+  in property <bool> can-return;
+  in property <bool> can-open-info;
+  in property <bool> can-favorite;
+  in property <bool> favorite-busy;
+  in property <bool> applying;
+  in property <bool> removing;
+  in property <bool> confirming-remove;
+  in property <string> pending-action;
+  in property <bool> user-command-pending;
+  in property <bool> library-commandable;
+  in property <bool> refresh-pending;
+  in property <bool> import-pending;
+
+  callback refresh-requested();
+  callback import-requested();
+  callback return-requested();
+  callback details-toggled();
+  callback favorite-toggled(bool);
+  callback primary-requested();
+  callback info-requested();
+  callback reveal-requested();
+  callback export-requested();
+  callback remove-cancelled();
+  callback remove-requested();
+
+  pure function primary-label() -> string {
+    if root.applying { return @tr("Applying"); }
+    if root.lock-screen-state == LockScreenState.not-installed { return @tr("Set up lock screen"); }
+    if root.lock-screen-state == LockScreenState.disabled { return @tr("Enable extension…"); }
+    if root.lock-screen-state == LockScreenState.sign-out-required { return @tr("View next steps"); }
+    if root.lock-screen-state == LockScreenState.unavailable { return @tr("Lock screen help"); }
+    return root.last-applied ? @tr("Apply again") : @tr("Apply to Lock Screen");
+  }
+
+  out property <length> minimum-pane-width: 420px;
+  out property <length> summary-space: root.panel-spacing + root.preview-tool-height + root.caption-space + root.status-space;
+  private property <length> panel-spacing: 12px;
+  private property <length> wallpaper-actions-gap: 8px;
+  private property <length> preview-tool-height: 40px;
+  private property <length> caption-space: 44px;
+  private property <length> caption-gap: 4px;
+  private property <length> status-space: 22px;
+  private property <length> details-height: 130px;
+  private property <length> details-action-gap: 8px;
+  private property <length> danger-action-width: 132px;
+
+  min-width: root.minimum-pane-width;
+  horizontal-stretch: 1;
+  private property <bool> has-image-size: root.content.ready && root.content.image.width > 0 && root.content.image.height > 0;
+  private property <float> ratio: self.has-image-size ? root.content.image.width / root.content.image.height : 1;
+  // Reserve two caption lines and one status line so feedback never moves the photo or the button.
+  private property <length> caption-budget: root.content.caption == "" ? 0px : root.caption-space;
+  private property <length> wide-photo-budget: self.height - root.panel-spacing - root.status-space
+    - (root.has-wallpaper ? root.preview-tool-height + self.caption-budget : 0px);
+  private property <bool> stacked: min(self.width, self.has-image-size ? self.wide-photo-budget * self.ratio : self.width) < 640px;
+  private property <length> photo-budget: self.wide-photo-budget - (self.stacked && root.has-wallpaper ? 40px : 0px);
+  private property <length> fitted-height: self.has-image-size ? min(self.photo-budget, self.width / self.ratio) : self.photo-budget;
+  private property <length> fitted-width: self.has-image-size ? min(self.width, self.photo-budget * self.ratio) : self.width;
+
+  Rectangle {
+    x: (parent.width - self.width) / 2;
+    y: 0px;
+    width: max(root.minimum-pane-width, root.fitted-width);
+    height: parent.height;
+
+    Rectangle {
+      y: 0px;
+      width: parent.width;
+      height: root.fitted-height;
+
+      Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0px;
+        width: root.fitted-width;
+        height: root.fitted-height;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: SpotlitTheme.border_subtle(root.dark-theme);
+        background: SpotlitTheme.surface_sunken(root.dark-theme);
+        clip: true;
+
+        Image {
+          visible: root.content.ready;
+          source: root.content.image;
+          image-fit: contain;
+          width: parent.width;
+          height: parent.height;
+          accessible-role: AccessibleRole.image;
+          accessible-id: "preview-image";
+          accessible-label: root.has-selection ? @tr("Selected Wallpaper Preview") : @tr("Current Wallpaper Preview");
+          accessible-description: root.content.caption;
+        }
+      }
+
+      if root.has-wallpaper && !root.content.ready: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: SpotlitTheme.clear();
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: root.content.loading-text;
+        accessible-description: root.content.title;
+
+        BodyText {
+          width: parent.width;
+          height: parent.height;
+          text: root.content.loading-text;
+          dark-theme: root.dark-theme;
+          horizontal-alignment: center;
+        }
+      }
+
+      if !root.has-wallpaper: EmptyState {
+        width: parent.width;
+        height: parent.height;
+        title: root.has-library ? @tr("Select a wallpaper") : @tr("No Wallpapers");
+        body: "";
+        primary-action-text: root.has-library ? "" : root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
+        secondary-action-text: root.has-library ? "" : root.import-pending ? @tr("Opening") : @tr("Import");
+        primary-action-enabled: root.library-commandable;
+        secondary-action-enabled: root.library-commandable;
+        primary-action-busy: root.refresh-pending;
+        secondary-action-busy: root.import-pending;
+        title-size: 24;
+        content-height: root.has-library ? 30px : 74px;
+        dark-theme: root.dark-theme;
+        primary-action-clicked => { root.refresh-requested(); }
+        secondary-action-clicked => { root.import-requested(); }
+      }
+    }
+
+    summary := Rectangle {
+      y: root.fitted-height + root.panel-spacing;
+      width: parent.width;
+      height: self.content-height + (root.preview-status != "" ? root.status-space : 0px);
+      private property <length> title-height: root.stacked ? 32px : root.preview-tool-height;
+      private property <length> caption-height: root.content.caption == "" ? 0px : caption.height + root.caption-gap;
+      private property <length> content-height: !root.has-wallpaper ? 0px
+        : root.stacked ? toolbar.y + toolbar.height : self.title-height + self.caption-height;
+
+      if root.has-wallpaper: Heading {
+        accessible-role: text;
+        accessible-id: "preview-title";
+        x: 0px;
+        y: 0px;
+        width: root.stacked ? parent.width : toolbar.x - root.panel-spacing;
+        height: summary.title-height;
+        text: root.content.title;
+        dark-theme: root.dark-theme;
+        size: 22;
+        Tooltip { text: @markdown("\{root.content.title}"); }
+      }
+
+      caption := BodyText {
+        visible: root.has-wallpaper && root.content.caption != "";
+        x: 0px;
+        y: summary.title-height + root.caption-gap;
+        width: parent.width;
+        height: min(self.preferred-height, root.caption-space - root.caption-gap);
+        text: root.content.caption;
+        font-size: 14px;
+        wrap: word-wrap;
+        dark-theme: root.dark-theme;
+      }
+
+      toolbar := HorizontalLayout {
+        visible: root.has-wallpaper;
+        x: root.stacked ? 0px : parent.width - self.width;
+        y: root.stacked ? summary.title-height + summary.caption-height + 8px : 0px;
+        width: self.preferred-width;
+        height: root.preview-tool-height;
+        spacing: root.wallpaper-actions-gap;
+
+        if root.has-selection: PreviewToolButton {
+          icon: @image-url("../../resources/icons/current.svg");
+          label: root.daily ? @tr("Show daily wallpaper") : @tr("Show Latest Wallpaper");
+          tooltip: root.daily ? @tr("Daily") : @tr("Latest");
+          tooltip-width: 64px;
+          enabled: root.can-return;
+          dark-theme: root.dark-theme;
+          clicked => {
+            root.return-requested();
+          }
+        }
+
+        PreviewToolButton {
+          accessible-id: "preview-more";
+          icon: @image-url("../../resources/icons/ellipsis.svg");
+          label: root.details-open ? @tr("Hide Wallpaper Details") : @tr("Details and more actions");
+          tooltip: root.details-open ? @tr("Hide") : @tr("More");
+          show-tooltip: !root.details-open;
+          tooltip-width: 68px;
+          enabled: root.can-toggle-details;
+          selected: root.details-open;
+          checkable: true;
+          dark-theme: root.dark-theme;
+          clicked => { root.details-toggled(); }
+        }
+
+        FavoriteButton {
+          checked: root.content.favorite;
+          enabled: root.can-favorite;
+          busy: root.favorite-busy;
+          dark-theme: root.dark-theme;
+          tooltip-above: true;
+          toggled(favorite) => {
+            root.favorite-toggled(favorite);
+          }
+        }
+
+        PrimaryActionButton {
+          accessible-id: "preview-apply";
+          icon: root.applying ? @image-url("../../resources/icons/sync.svg") : @image-url("../../resources/icons/lock.svg");
+          text: root.primary-label();
+          assistive-label: root.applying ? @tr("Applying Wallpaper") : self.text;
+          enabled: root.can-manage;
+          busy: root.applying;
+          dark-theme: root.dark-theme;
+          width: 196px;
+          height: root.preview-tool-height;
+          clicked => {
+            root.primary-requested();
+          }
+        }
+      }
+
+      if root.preview-status != "": BodyText {
+        x: 0px;
+        y: summary.content-height;
+        width: parent.width;
+        height: root.status-space;
+        text: root.preview-status;
+        dark-theme: root.dark-theme;
+      }
+    }
+
+    if root.details-open: TouchArea {
+      width: parent.width;
+      height: parent.height;
+      clicked => { root.details-toggled(); }
+    }
+
+    if root.details-open: Rectangle {
+      x: root.stacked ? 8px : parent.width - self.width - 8px;
+      y: root.fitted-height >= self.height + 16px
+        ? root.fitted-height - self.height - 8px
+        : summary.y + summary.height + 8px;
+      width: min(396px, parent.width);
+      height: root.details-height;
+      border-radius: 8px;
+      border-width: 1px;
+      border-color: SpotlitTheme.border_muted(root.dark-theme);
+      background: SpotlitTheme.surface(root.dark-theme);
+      drop-shadow-blur: 12px;
+      drop-shadow-offset-y: 3px;
+      drop-shadow-color: #0003;
+      accessible-role: AccessibleRole.groupbox;
+      accessible-id: "preview-actions";
+      accessible-label: @tr("Wallpaper Details");
+      accessible-description: root.content.details + ". " + root.content.path;
+      TouchArea { clicked => {} }
+
+      Heading {
+        x: 14px;
+        y: 9px;
+        width: parent.width - 28px;
+        height: 21px;
+        size: 14;
+        text: root.content.title;
+        dark-theme: root.dark-theme;
+      }
+      BodyText {
+        x: 14px;
+        y: 32px;
+        width: parent.width - 28px;
+        height: 18px;
+        text: root.content.details;
+        dark-theme: root.dark-theme;
+      }
+      BodyText {
+        x: 14px;
+        y: 51px;
+        width: parent.width - 28px;
+        height: 18px;
+        text: root.content.path;
+        dark-theme: root.dark-theme;
+        Tooltip { text: @markdown("\{root.content.path}"); }
+      }
+      HorizontalLayout {
+        x: 14px;
+        y: parent.height - self.height - 12px;
+        width: parent.width - 28px;
+        height: root.preview-tool-height;
+        spacing: root.details-action-gap;
+        PreviewToolButton {
+          icon: @image-url("../../resources/icons/external-link.svg");
+          label: @tr("Open Wallpaper Info");
+          tooltip: @tr("Web");
+          tooltip-width: 42px;
+          enabled: root.can-open-info;
+          busy: root.pending-action == "web";
+          dark-theme: root.dark-theme;
+          clicked => {
+            root.info-requested();
+          }
+        }
+
+        PreviewToolButton {
+          icon: @image-url("../../resources/icons/reveal.svg");
+          accessible-id: "preview-reveal";
+          label: @tr("Reveal Wallpaper File");
+          tooltip: @tr("Reveal");
+          tooltip-width: 56px;
+          enabled: root.can-manage;
+          busy: root.pending-action == "reveal";
+          dark-theme: root.dark-theme;
+          clicked => {
+            root.reveal-requested();
+          }
+        }
+
+        PreviewToolButton {
+          icon: @image-url("../../resources/icons/export.svg");
+          accessible-id: "preview-export";
+          label: @tr("Export Wallpaper");
+          tooltip: @tr("Export");
+          tooltip-width: 56px;
+          enabled: root.can-manage;
+          busy: root.pending-action == "export";
+          dark-theme: root.dark-theme;
+          clicked => {
+            root.export-requested();
+          }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+        ActionSeparator {
+          height: root.preview-tool-height;
+          dark-theme: root.dark-theme;
+        }
+
+        Button {
+          accessible-id: "preview-remove";
+          text: root.removing ? @tr("Removing") : root.confirming-remove ? @tr("Confirm Remove") : @tr("Remove");
+          assistive-label: root.removing ? @tr("Removing Wallpaper") : root.confirming-remove ? @tr("Confirm Remove Wallpaper") : @tr("Remove Wallpaper");
+          assistive-description: root.confirming-remove ? @tr("Activate again to remove this wallpaper. Press Escape to cancel.") : "";
+          enabled: root.can-manage;
+          busy: root.removing;
+          cancel-enabled: root.confirming-remove && !root.user-command-pending;
+          danger: root.confirming-remove || root.removing;
+          dark-theme: root.dark-theme;
+          width: root.danger-action-width;
+          height: root.preview-tool-height;
+          cancelled => {
+            root.remove-cancelled();
+          }
+          clicked => {
+            root.remove-requested();
+          }
+        }
+      }
+    }
+
+  }
+}

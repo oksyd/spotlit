@@ -99,14 +99,14 @@ impl SpotlitCore {
     }
 
     pub fn warm_thumbnail_cache(&mut self, limit: usize) -> Result<LibraryMaintenanceReport> {
-        let mut report = self.library.prune_missing_files();
-        report.normalized_wallpapers += self.normalize_metadata_file_names()?;
-        report.regenerated_thumbnails = self.regenerate_missing_thumbnails_limited(limit)?;
-        report.removed_unretained_wallpapers += self.enforce_history_limit_in_place()?;
-        if report.has_changes() {
+        let regenerated_thumbnails = self.regenerate_missing_thumbnails_limited(limit)?;
+        if regenerated_thumbnails > 0 {
             self.library.save()?;
         }
-        Ok(report)
+        Ok(LibraryMaintenanceReport {
+            regenerated_thumbnails,
+            ..Default::default()
+        })
     }
 
     pub fn enforce_history_limit(&mut self) -> Result<LibraryMaintenanceReport> {
@@ -119,6 +119,12 @@ impl SpotlitCore {
             self.library.save()?;
         }
         Ok(report)
+    }
+
+    pub(crate) fn cleanup_candidates(&self) -> Vec<WallpaperId> {
+        self.current_wallpaper()
+            .map(|wallpaper| self.library.unretained_ids(&wallpaper.id))
+            .unwrap_or_default()
     }
 
     pub fn trim_unretained_cache(&mut self) -> Result<LibraryMaintenanceReport> {
@@ -251,6 +257,61 @@ impl SpotlitCore {
                 &self.paths.thumbnail_dir,
             )?;
         self.finish_import(scanned)
+    }
+
+    pub fn history_slots(&self) -> usize {
+        let Some(limit) = self.config.max_history_wallpapers else {
+            return usize::MAX;
+        };
+        let current = self.current_wallpaper().map(|w| w.id);
+        let used = self
+            .list_wallpapers()
+            .iter()
+            .filter(|w| !w.is_favorite() && Some(&w.id) != current.as_ref())
+            .count();
+        usize::from(limit.get()).saturating_sub(used)
+    }
+
+    pub fn known_bing_slugs(&self) -> std::collections::HashSet<&str> {
+        self.library.known_bing_slugs()
+    }
+
+    pub fn import_bing_history(
+        &mut self,
+        path: &Path,
+        metadata: SpotlightMetadata,
+        date: jiff::Timestamp,
+    ) -> Result<bool> {
+        let Some((slug, _)) = metadata
+            .content_id
+            .as_deref()
+            .and_then(crate::core::bing_identity)
+        else {
+            return Ok(false);
+        };
+        if self.history_slots() == 0 || self.known_bing_slugs().contains(slug) {
+            return Ok(false);
+        }
+        let Some(mut scanned) = SpotlightScanner::new(&[], &|id| self.library.new_history_hash(id))
+            .scan_file_into_cache(path, &self.paths.wallpaper_dir, &self.paths.thumbnail_dir)?
+        else {
+            return Ok(false);
+        };
+        // Without a pinned daily image the library picks its newest seen timestamp.
+        let seen_at = self.current_wallpaper().map_or(date, |w| {
+            date.min(
+                w.seen_at()
+                    .saturating_sub(jiff::SignedDuration::from_secs(1))
+                    .unwrap_or(jiff::Timestamp::MIN),
+            )
+        });
+        let id = scanned.id.clone();
+        scanned.source_path = scanned.cached_path.clone();
+        self.library
+            .insert_scanned(scanned, metadata, date, seen_at);
+        self.normalize_wallpaper_file_name(&id)?;
+        self.library.save()?;
+        Ok(true)
     }
 
     pub fn discover_wallpaper_file(
@@ -650,6 +711,13 @@ impl SpotlitCore {
         Ok(removed)
     }
 
+    pub(crate) fn history_removal_count(&self, limit: Option<std::num::NonZeroU16>) -> usize {
+        let retain_id = self.current_wallpaper().map(|wallpaper| wallpaper.id);
+        self.library
+            .history_removals(retain_id.as_ref(), limit)
+            .len()
+    }
+
     fn enforce_history_limit_in_place(&mut self) -> Result<usize> {
         let retain_id = self.current_wallpaper().map(|wallpaper| wallpaper.id);
         self.library
@@ -677,7 +745,14 @@ impl SpotlitCore {
                 continue;
             }
 
-            let thumbnail_path = ensure_thumbnail(wallpaper.best_image_path(), &thumbnail_dir)?;
+            let thumbnail_path = match ensure_thumbnail(wallpaper.best_image_path(), &thumbnail_dir)
+            {
+                Ok(path) => path,
+                Err(error) => {
+                    tracing::warn!(id = %wallpaper.id, %error, "could not generate wallpaper thumbnail");
+                    continue;
+                }
+            };
             wallpaper.thumbnail_path = Some(thumbnail_path);
             regenerated += 1;
 

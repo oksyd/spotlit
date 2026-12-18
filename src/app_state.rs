@@ -43,6 +43,7 @@ const EDGE_NAVIGATION_DELTA: i32 = 1_000_000;
 pub struct AppState {
     ui: UiSink,
     worker: WorkerHandle,
+    history: crate::worker::history::HistoryJob,
     latest_snapshot: Arc<Mutex<Option<Arc<PreparedSnapshot>>>>,
     snapshot_load_pending: Arc<AtomicBool>,
     last_present_refresh: Arc<Mutex<Option<Instant>>>,
@@ -52,6 +53,7 @@ pub struct AppState {
     auto_sync_state: Arc<(Mutex<bool>, Condvar)>,
     update_dir: PathBuf,
     update_operation_pending: Arc<AtomicBool>,
+    active_download: Arc<Mutex<Option<Arc<crate::update::DownloadProgress>>>>,
     available_update: Arc<Mutex<Option<crate::update::ReleaseInfo>>>,
     prepared_update: Arc<Mutex<Option<crate::update::PreparedUpdate>>>,
     #[cfg(target_os = "linux")]
@@ -118,6 +120,7 @@ impl AppState {
         let worker_latest_snapshot = Arc::clone(&latest_snapshot);
         let worker_snapshot_load_pending = Arc::clone(&snapshot_load_pending);
         let worker_auto_sync_state = Arc::clone(&auto_sync_state);
+        let history = crate::worker::history::HistoryJob::new(worker.clone(), ui.clone());
         let worker = WorkerHandle::deferred(worker, move |event| {
             let event = prepare_worker_event(event);
             let post_decision = worker_event_post_decision(&worker_latest_snapshot, &event);
@@ -142,6 +145,7 @@ impl AppState {
         Ok(Self {
             ui,
             worker,
+            history,
             latest_snapshot,
             snapshot_load_pending,
             last_present_refresh: Arc::new(Mutex::new(None)),
@@ -151,6 +155,7 @@ impl AppState {
             auto_sync_state,
             update_dir,
             update_operation_pending,
+            active_download: Arc::new(Mutex::new(None)),
             available_update: Arc::new(Mutex::new(None)),
             prepared_update: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "linux")]
@@ -159,7 +164,46 @@ impl AppState {
     }
 
     pub fn install(&self, app: &MainWindow) {
+        app.on_filter_library(filter_library);
+        let previous_viewport = std::cell::Cell::new(app.get_library_viewport());
+        let ui = app.as_weak();
+        app.on_thumbnail_viewport_changed(move || {
+            if let Some(app) = ui.upgrade() {
+                let previous = previous_viewport.replace(app.get_library_viewport());
+                crate::ui_events::thumbnail_viewport_changed(&app, &previous);
+            }
+        });
+        self.history.show(app);
+        let state = self.clone();
+        let ui = app.as_weak();
+        app.on_archive_requested(move |download| {
+            if let Some(app) = ui.upgrade() {
+                state.history.request(
+                    app.get_bing_history_days() as u16,
+                    download,
+                    state.worker.clone(),
+                );
+            }
+        });
+        let history = self.history.clone();
+        app.on_archive_cancelled(move || history.cancel());
+        let state = self.clone();
+        let ui = app.as_weak();
+        app.on_bing_history_days_selected(move |days| {
+            state.history.cancel();
+            if !state.dispatch(Command::SetBingHistoryDays(days as u16)) {
+                clear_pending_settings_save(&ui, "Settings request failed");
+            }
+        });
         self.restore_cached_update_state(app);
+
+        let state = self.clone();
+        let ui = app.as_weak();
+        app.on_sample_update_download(move || {
+            if let Some(app) = ui.upgrade() {
+                state.show_active_download(&app);
+            }
+        });
 
         let state = self.clone();
         let ui = app.as_weak();
@@ -236,7 +280,18 @@ impl AppState {
         let state = self.clone();
         let ui = app.as_weak();
         app.on_clean_cache_requested(move || {
-            if !state.dispatch(Command::CleanCache) {
+            let Some(app) = ui.upgrade() else {
+                return;
+            };
+            let retained = app.get_current_id();
+            let mut approved_ids: Vec<_> = app
+                .get_wallpapers()
+                .iter()
+                .filter(|item| !item.favorite && item.id != retained)
+                .map(|item| crate::core::WallpaperId::new(item.id.as_str()))
+                .collect();
+            approved_ids.sort_unstable();
+            if !state.dispatch(Command::CleanCache { approved_ids }) {
                 clear_pending_clean_cache(&ui);
             }
         });
@@ -325,7 +380,7 @@ impl AppState {
             };
             if !state.dispatch(Command::SetBingQuality(quality)) {
                 clear_pending_settings_save(&ui, "Settings request failed");
-            } else {
+            } else if cfg!(target_os = "linux") {
                 state.dispatch(Command::RefreshSources);
             }
         });
@@ -383,9 +438,12 @@ impl AppState {
 
         let state = self.clone();
         let ui = app.as_weak();
-        app.on_history_limit_selected(move |limit| {
+        app.on_history_limit_selected(move |limit, count| {
             let limit = u16::try_from(limit).ok().filter(|limit| *limit > 0);
-            if !state.dispatch(Command::SetHistoryLimit(limit)) {
+            if !state.dispatch(Command::SetHistoryLimit {
+                limit,
+                approved_count: count.max(0) as usize,
+            }) {
                 clear_pending_settings_save(&ui, "Settings request failed");
             }
         });
@@ -538,6 +596,9 @@ impl AppState {
     }
 
     fn restore_cached_update_state(&self, app: &MainWindow) {
+        if self.show_active_download(app) {
+            return;
+        }
         #[cfg(target_os = "linux")]
         if self.show_installed_update(app) {
             return;
@@ -552,6 +613,27 @@ impl AppState {
         }
     }
 
+    fn show_active_download(&self, app: &MainWindow) -> bool {
+        let Some(progress) = self
+            .active_download
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+        else {
+            return false;
+        };
+        app.set_update_status_kind(crate::UpdateStatus::Downloading);
+        app.set_update_action_kind(crate::UpdateAction::None);
+        app.set_update_transfer(progress.sample().map_or_else(Default::default, |sample| {
+            crate::UpdateTransfer {
+                percent: sample.percent,
+                amount: sample.amount.into(),
+                speed: sample.speed.into(),
+            }
+        }));
+        true
+    }
+
     fn apply_update_check(&self, app: &MainWindow, check: crate::update::UpdateCheck) {
         #[cfg(target_os = "linux")]
         if self.show_installed_update(app) {
@@ -561,9 +643,9 @@ impl AppState {
             crate::update::UpdateCheck::NoRelease => {
                 clear_update_slot(&self.available_update, "available update");
                 clear_update_slot(&self.prepared_update, "prepared update");
-                app.set_update_status_kind("no-release".into());
+                app.set_update_status_kind(crate::UpdateStatus::NoRelease);
                 app.set_update_status_version("".into());
-                app.set_update_action_kind("check".into());
+                app.set_update_action_kind(crate::UpdateAction::Check);
             }
             crate::update::UpdateCheck::Available { release } => {
                 let version = release.version.to_string();
@@ -575,27 +657,26 @@ impl AppState {
                 replace_update_slot(&self.available_update, release.clone(), "available update");
                 app.set_update_status_version(version.into());
                 if ready {
-                    app.set_update_status_kind("ready".into());
-                    app.set_update_action_kind("install".into());
+                    app.set_update_status_kind(crate::UpdateStatus::Ready);
+                    app.set_update_action_kind(crate::UpdateAction::Install);
                 } else {
                     clear_update_slot(&self.prepared_update, "prepared update");
-                    app.set_update_status_kind("available".into());
+                    app.set_update_status_kind(crate::UpdateStatus::Available);
                     app.set_update_action_kind(
                         if crate::update::release_is_downloadable(&release) {
-                            "download"
+                            crate::UpdateAction::Download
                         } else {
-                            "view"
-                        }
-                        .into(),
+                            crate::UpdateAction::View
+                        },
                     );
                 }
             }
             crate::update::UpdateCheck::UpToDate { release } => {
                 clear_update_slot(&self.available_update, "available update");
                 clear_update_slot(&self.prepared_update, "prepared update");
-                app.set_update_status_kind("up-to-date".into());
+                app.set_update_status_kind(crate::UpdateStatus::UpToDate);
                 app.set_update_status_version(release.version.to_string().into());
-                app.set_update_action_kind("check".into());
+                app.set_update_action_kind(crate::UpdateAction::Check);
             }
         }
     }
@@ -658,9 +739,10 @@ impl AppState {
             self.finish_update_operation();
             return false;
         };
-        app.set_update_status_kind("downloading".into());
+        let progress = Arc::new(crate::update::DownloadProgress::default());
+        replace_update_slot(&self.active_download, progress.clone(), "active download");
+        self.show_active_download(&app);
         app.set_update_status_version(release.version.to_string().into());
-        app.set_update_action_kind("none".into());
         drop(app);
 
         let state = self.clone();
@@ -677,6 +759,7 @@ impl AppState {
                             &release,
                             &state.update_dir,
                             &config.update_proxy,
+                            &progress,
                         )
                     })
                     .and_then(|prepared| {
@@ -691,21 +774,23 @@ impl AppState {
                 if let Err(error) = &result {
                     tracing::warn!(%error, "Spotlit update download failed");
                 }
-                state.finish_update_operation();
-
+                let completion = state.clone();
                 if let Err(error) = slint::invoke_from_event_loop(move || {
+                    clear_update_slot(&completion.active_download, "active download");
+                    completion.finish_update_operation();
                     let Some(app) = result_ui.current().and_then(|ui| ui.upgrade()) else {
                         return;
                     };
+                    app.set_update_transfer(Default::default());
                     match result {
                         Ok(version) => {
-                            app.set_update_status_kind("ready".into());
+                            app.set_update_status_kind(crate::UpdateStatus::Ready);
                             app.set_update_status_version(version.to_string().into());
-                            app.set_update_action_kind("install".into());
+                            app.set_update_action_kind(crate::UpdateAction::Install);
                         }
                         Err(error) => {
-                            app.set_update_status_kind("download-failed".into());
-                            app.set_update_action_kind("download".into());
+                            app.set_update_status_kind(crate::UpdateStatus::DownloadFailed);
+                            app.set_update_action_kind(crate::UpdateAction::Download);
                             crate::ui_events::show_settings_feedback(
                                 &app,
                                 format!("Update download failed: {error}"),
@@ -714,14 +799,17 @@ impl AppState {
                     }
                 }) {
                     tracing::warn!(%error, "failed to post update download result");
+                    clear_update_slot(&state.active_download, "active download");
+                    state.finish_update_operation();
                 }
             });
 
         if let Err(error) = spawn {
+            clear_update_slot(&self.active_download, "active download");
             self.finish_update_operation();
             if let Some(app) = ui.upgrade() {
-                app.set_update_status_kind("download-failed".into());
-                app.set_update_action_kind("download".into());
+                app.set_update_status_kind(crate::UpdateStatus::DownloadFailed);
+                app.set_update_action_kind(crate::UpdateAction::Download);
                 crate::ui_events::show_settings_feedback(
                     &app,
                     "Update download could not be started",
@@ -745,8 +833,8 @@ impl AppState {
             self.finish_update_operation();
             return false;
         };
-        app.set_update_status_kind("installing".into());
-        app.set_update_action_kind("none".into());
+        app.set_update_status_kind(crate::UpdateStatus::Installing);
+        app.set_update_action_kind(crate::UpdateAction::None);
         drop(app);
 
         let state = self.clone();
@@ -785,8 +873,8 @@ impl AppState {
                         }
                         #[cfg(target_os = "linux")]
                         (Ok(crate::update::InstallDisposition::Cancelled), Some(app)) => {
-                            app.set_update_status_kind("ready".into());
-                            app.set_update_action_kind("install".into());
+                            app.set_update_status_kind(crate::UpdateStatus::Ready);
+                            app.set_update_action_kind(crate::UpdateAction::Install);
                             crate::ui_events::show_settings_feedback(
                                 &app,
                                 "Update installation cancelled",
@@ -799,14 +887,16 @@ impl AppState {
                             }
                         }
                         (Err(error), Some(app)) => {
-                            app.set_update_status_kind("install-failed".into());
+                            app.set_update_status_kind(crate::UpdateStatus::InstallFailed);
                             let prepared = state
                                 .prepared_update
                                 .lock()
                                 .is_ok_and(|prepared| prepared.is_some());
-                            app.set_update_action_kind(
-                                if prepared { "install" } else { "download" }.into(),
-                            );
+                            app.set_update_action_kind(if prepared {
+                                crate::UpdateAction::Install
+                            } else {
+                                crate::UpdateAction::Download
+                            });
                             crate::ui_events::show_settings_feedback(
                                 &app,
                                 format!("Update install failed: {error}"),
@@ -822,8 +912,8 @@ impl AppState {
         if let Err(error) = spawn {
             self.finish_update_operation();
             if let Some(app) = ui.upgrade() {
-                app.set_update_status_kind("install-failed".into());
-                app.set_update_action_kind("install".into());
+                app.set_update_status_kind(crate::UpdateStatus::InstallFailed);
+                app.set_update_action_kind(crate::UpdateAction::Install);
                 crate::ui_events::show_settings_feedback(
                     &app,
                     "Update install could not be started",
@@ -856,9 +946,9 @@ impl AppState {
         let Some(version) = version else {
             return false;
         };
-        app.set_update_status_kind("installed".into());
+        app.set_update_status_kind(crate::UpdateStatus::Installed);
         app.set_update_status_version(version.to_string().into());
-        app.set_update_action_kind("restart".into());
+        app.set_update_action_kind(crate::UpdateAction::Restart);
         true
     }
 
@@ -896,8 +986,8 @@ impl AppState {
         let ui = self.ui.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(app) = ui.current().and_then(|ui| ui.upgrade()) {
-                app.set_update_status_kind("checking".into());
-                app.set_update_action_kind("none".into());
+                app.set_update_status_kind(crate::UpdateStatus::Checking);
+                app.set_update_action_kind(crate::UpdateAction::None);
             }
         });
 
@@ -948,8 +1038,8 @@ impl AppState {
                             );
                         }
                         Err(error) => {
-                            app.set_update_status_kind("check-failed".into());
-                            app.set_update_action_kind(state.failed_check_action_kind().into());
+                            app.set_update_status_kind(crate::UpdateStatus::CheckFailed);
+                            app.set_update_action_kind(state.failed_check_action_kind());
                             if user_initiated {
                                 crate::ui_events::show_settings_feedback(
                                     &app,
@@ -969,8 +1059,8 @@ impl AppState {
             let ui = self.ui.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(app) = ui.current().and_then(|ui| ui.upgrade()) {
-                    app.set_update_status_kind("check-failed".into());
-                    app.set_update_action_kind(state.failed_check_action_kind().into());
+                    app.set_update_status_kind(crate::UpdateStatus::CheckFailed);
+                    app.set_update_action_kind(state.failed_check_action_kind());
                     if user_initiated {
                         crate::ui_events::show_settings_feedback(
                             &app,
@@ -986,20 +1076,20 @@ impl AppState {
         true
     }
 
-    fn failed_check_action_kind(&self) -> &'static str {
+    fn failed_check_action_kind(&self) -> crate::UpdateAction {
         match self.available_update.lock() {
             Ok(release)
                 if release
                     .as_ref()
                     .is_some_and(crate::update::release_is_downloadable) =>
             {
-                "download"
+                crate::UpdateAction::Download
             }
-            Ok(release) if release.is_some() => "view",
-            Ok(_) => "check",
+            Ok(release) if release.is_some() => crate::UpdateAction::View,
+            Ok(_) => crate::UpdateAction::Check,
             Err(error) => {
                 tracing::warn!(%error, "available update state was poisoned");
-                "check"
+                crate::UpdateAction::Check
             }
         }
     }
@@ -1265,15 +1355,11 @@ impl AppState {
     }
 
     fn navigate_wallpaper(&self, app: &MainWindow, delta: i32) {
-        let model = if app.get_favorites_only_enabled() {
-            app.get_favorite_wallpapers()
-        } else {
-            app.get_wallpapers()
-        };
-
-        let Some(item) = next_visible_wallpaper(app, &model, delta) else {
+        let model = app.get_library_items();
+        let Some((row, item)) = next_visible_wallpaper(app, &model, delta) else {
             return;
         };
+        app.invoke_reveal_library_row(row as i32);
         if same_active_wallpaper(app, &item) {
             return;
         }
@@ -1358,11 +1444,7 @@ impl AppState {
             return None;
         }
 
-        let model = if app.get_favorites_only_enabled() {
-            app.get_favorite_wallpapers()
-        } else {
-            app.get_wallpapers()
-        };
+        let model = app.get_library_items();
         let removed_row = model_row_by_id(&model, removed_id)?;
         let row_count = model.row_count();
         if row_count <= 1 {
@@ -1414,9 +1496,9 @@ impl AppState {
 }
 
 fn set_current_update_status(app: &MainWindow) {
-    app.set_update_status_kind("current".into());
+    app.set_update_status_kind(crate::UpdateStatus::Current);
     app.set_update_status_version(env!("CARGO_PKG_VERSION").into());
-    app.set_update_action_kind("check".into());
+    app.set_update_action_kind(crate::UpdateAction::Check);
 }
 
 fn clear_update_slot<T>(slot: &Mutex<Option<T>>, label: &'static str) {
@@ -1714,6 +1796,7 @@ fn cache_latest_snapshot(
         PreparedWorkerEvent::AutoSyncIdle
         | PreparedWorkerEvent::SnapshotUnchanged
         | PreparedWorkerEvent::OpenedPath(_)
+        | PreparedWorkerEvent::ConfirmHistoryLimit { .. }
         | PreparedWorkerEvent::Failed(_) => None,
     };
 
@@ -1774,6 +1857,7 @@ fn clear_snapshot_load_pending(pending: &AtomicBool, event: &PreparedWorkerEvent
         | PreparedWorkerEvent::SettingsUpdated(_, _)
         | PreparedWorkerEvent::ConfigUpdated(_, _)
         | PreparedWorkerEvent::AutoSyncIdle
+        | PreparedWorkerEvent::ConfirmHistoryLimit { .. }
         | PreparedWorkerEvent::OpenedPath(_) => {}
     }
 }
@@ -1792,6 +1876,7 @@ fn update_scheduler_from_event(state: &Arc<(Mutex<bool>, Condvar)>, event: &Prep
         PreparedWorkerEvent::Failed(_) => None,
         PreparedWorkerEvent::AutoSyncIdle
         | PreparedWorkerEvent::SnapshotUnchanged
+        | PreparedWorkerEvent::ConfirmHistoryLimit { .. }
         | PreparedWorkerEvent::OpenedPath(_) => None,
     };
 
@@ -1831,11 +1916,24 @@ fn selected_matches_preview_source(item: &crate::WallpaperItem, path: &str) -> b
     item.preview_path.as_str() == path || item.image_path.as_str() == path
 }
 
+fn filter_library(model: ModelRc<WallpaperItem>, query: SharedString) -> ModelRc<WallpaperItem> {
+    use slint::ModelExt;
+    let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+    if terms.is_empty() {
+        return model;
+    }
+    ModelRc::new(model.filter(move |item| {
+        terms
+            .iter()
+            .all(|term| item.search_text.contains(term.as_str()))
+    }))
+}
+
 fn next_visible_wallpaper(
     app: &MainWindow,
     model: &ModelRc<WallpaperItem>,
     delta: i32,
-) -> Option<WallpaperItem> {
+) -> Option<(usize, WallpaperItem)> {
     if model.row_count() == 0 || delta == 0 {
         return None;
     }
@@ -1846,7 +1944,7 @@ fn next_visible_wallpaper(
     let target_row =
         target_selectable_navigation_row(model, removing_id.as_str(), active_row, delta)?;
 
-    model.row_data(target_row)
+    Some((target_row, model.row_data(target_row)?))
 }
 
 fn active_wallpaper_id(app: &MainWindow) -> SharedString {
@@ -2210,6 +2308,32 @@ mod tests {
     };
 
     #[test]
+    fn library_search_matches_all_terms_and_writes_through_to_source_rows() {
+        use slint::{Model, ModelRc, VecModel};
+        let rows = ModelRc::new(VecModel::from(vec![
+            crate::WallpaperItem {
+                search_text: "other".into(),
+                ..Default::default()
+            },
+            crate::WallpaperItem {
+                search_text: "南极洲\nstefan\n2026-12-01".into(),
+                ..Default::default()
+            },
+        ]));
+        let hits = super::filter_library(rows.clone(), " STEFAN  南极 2026-12 ".into());
+        assert_eq!(hits.row_count(), 1);
+        let mut item = hits.row_data(0).unwrap();
+        item.favorite = true;
+        hits.set_row_data(0, item);
+        assert!(rows.row_data(1).unwrap().favorite);
+        assert_eq!(
+            super::filter_library(rows.clone(), " ".into()).row_count(),
+            2
+        );
+        assert_eq!(super::filter_library(rows, "2025".into()).row_count(), 0);
+    }
+
+    #[test]
     fn selected_preview_request_is_only_suppressed_while_active() {
         let loader = test_preview_loader();
         let request = preview_request("id", "preview.jpg");
@@ -2318,6 +2442,7 @@ mod tests {
     fn test_snapshot(ui_signature: u64) -> PreparedSnapshot {
         PreparedSnapshot {
             current: None,
+            current_is_daily: false,
             last_applied: None,
             wallpapers: Vec::new().into(),
             library_count: 0,

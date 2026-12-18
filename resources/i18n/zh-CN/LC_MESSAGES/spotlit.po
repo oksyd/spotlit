@@ -31,15 +31,6 @@ msgstr "软件更新"
 msgid "Startup and background"
 msgstr "启动与后台"
 
-msgid "Appearance"
-msgstr "外观"
-
-msgid "Release"
-msgstr "版本"
-
-msgid "Connection"
-msgstr "连接"
-
 msgid "Wallpaper history"
 msgstr "壁纸历史"
 
@@ -51,12 +42,6 @@ msgstr "打开目录"
 
 msgid "Cleanup"
 msgstr "历史清理"
-
-msgid "The current wallpaper and favorites are kept."
-msgstr "保留当前壁纸和收藏。"
-
-msgid "AUTOMATIC WALLPAPER"
-msgstr "自动更换"
 
 msgid "Wallpaper source"
 msgstr "壁纸来源"
@@ -109,19 +94,19 @@ msgstr "匹配显示器"
 msgid "Daily Bing"
 msgstr "每日必应"
 
-msgid "Follow Desktop"
+msgid "Follow desktop"
 msgstr "跟随桌面"
 
-msgid "Library Rotation"
+msgid "Library rotation"
 msgstr "图库轮换"
 
-msgid "Favorites Rotation"
+msgid "Favorites rotation"
 msgstr "收藏轮换"
 
 msgid "Mode"
 msgstr "模式"
 
-msgid "Rotation Interval"
+msgid "Rotation interval"
 msgstr "轮换间隔"
 
 msgid "Update GNOME Lock Screen Extension"
@@ -576,14 +561,9 @@ msgstr "正在等待壁纸"
 msgid "Show Current Wallpaper"
 msgstr "显示当前壁纸"
 
-msgid "Current"
-msgstr "当前"
 
 msgid "Hide Wallpaper Details"
 msgstr "隐藏壁纸详情"
-
-msgid "Show Wallpaper Details"
-msgstr "显示壁纸详情"
 
 msgid "Hide"
 msgstr "隐藏"
@@ -714,12 +694,6 @@ msgstr "30 分钟"
 msgid "60 min"
 msgstr "60 分钟"
 
-msgid "GNOME LOCK SCREEN"
-msgstr "GNOME 锁屏"
-
-msgid "Extension"
-msgstr "扩展"
-
 msgid "Install"
 msgstr "安装"
 
@@ -750,7 +724,7 @@ msgstr "显示"
 msgid "Lock Screen Display"
 msgstr "锁屏显示"
 
-msgid "Plugged In"
+msgid "Plugged in"
 msgstr "接通电源"
 
 msgid "Always"
@@ -759,13 +733,13 @@ msgstr "始终"
 msgid "APP"
 msgstr "应用"
 
-msgid "Start at Login"
+msgid "Start at login"
 msgstr "登录时启动"
 
-msgid "Keep Running in Background"
+msgid "Keep running in background"
 msgstr "保持后台运行"
 
-msgid "Automatic Update Checks"
+msgid "Automatically check for updates"
 msgstr "自动检查更新"
 
 msgid "Theme"
@@ -774,7 +748,7 @@ msgstr "主题"
 msgid "Language"
 msgstr "语言"
 
-msgid "Interface Language"
+msgid "Interface language"
 msgstr "界面语言"
 
 msgid "English"
@@ -825,20 +799,11 @@ msgstr "缩略图"
 msgid "STORAGE"
 msgstr "存储"
 
-msgid "Saved Limit"
+msgid "History limit"
 msgstr "保存上限"
 
 msgid "Saved Wallpaper Limit"
 msgstr "壁纸保存上限"
-
-msgid "100"
-msgstr "100"
-
-msgid "250"
-msgstr "250"
-
-msgid "500"
-msgstr "500"
 
 msgid "Folders"
 msgstr "文件夹"
@@ -863,9 +828,6 @@ msgstr "缓存"
 
 msgid "Clearing"
 msgstr "正在清理"
-
-msgid "Confirm Clear"
-msgstr "确认清理"
 
 msgid "Clear Cache"
 msgstr "清理缓存"
@@ -906,17 +868,14 @@ msgstr "关闭"
 msgid "Settings Category"
 msgstr "设置分类"
 
-msgid "Wallpaper"
-msgstr "壁纸"
-
-msgid "App"
-msgstr "应用"
-
 msgid "Storage"
 msgstr "存储"
 
 msgid "Downloading update"
 msgstr "正在下载更新"
+
+msgid "Preparing download"
+msgstr "正在准备下载"
 
 msgid "Ready to install v{}"
 msgstr "已准备安装 v{}"
@@ -972,7 +931,7 @@ msgstr "更新下载失败：{}"
 msgid "Update install failed: {}"
 msgstr "更新安装失败：{}"
 
-msgid "Update Proxy"
+msgid "Proxy for updates"
 msgstr "更新代理"
 
 msgid "Environment"
@@ -1005,8 +964,204 @@ msgstr "HTTP 代理地址无效"
 msgid "Invalid proxy mode"
 msgstr "代理模式无效"
 
-msgid "Show Wallpaper Information"
+msgid "Show wallpaper information"
 msgstr "显示壁纸信息"
 
 msgid "Wallpaper information setting saved"
 msgstr "壁纸信息显示设置已保存"
+
+msgid "Look back"
+msgstr "回溯范围"
+
+msgid "{} days"
+msgstr "{} 天"
+
+msgid "US edition"
+msgstr "美国版"
+
+msgid "Download ({})"
+msgstr "下载（{} 张）"
+
+msgid "Checking archive"
+msgstr "正在检查归档"
+
+msgid "Stop download"
+msgstr "停止下载"
+
+msgid "Find missing wallpapers"
+msgstr "查找缺失壁纸"
+
+msgid "Download progress"
+msgstr "下载进度"
+
+msgid "Could not read the archive. Try again."
+msgstr "无法读取归档，请重试。"
+
+msgid "Processed {} of {}"
+msgstr "已处理 {} / {}"
+
+msgid "No wallpapers to download."
+msgstr "没有可补全的壁纸。"
+
+msgid "Stopped. Added: {}. Failed: {}."
+msgstr "已停止。已添加 {} 张，失败 {} 张。"
+
+msgid "Added: {}. Failed: {}."
+msgstr "已添加 {} 张，失败 {} 张。"
+
+msgid "Dates unavailable in the index: {}"
+msgstr "归档中缺少的天数：{}"
+
+msgid "Skipped due to the library limit: {}"
+msgstr "因图库上限跳过：{} 张"
+msgid "Search wallpapers"
+msgstr "搜索壁纸"
+
+msgid "Search favorites"
+msgstr "搜索收藏"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "Close search"
+msgstr "关闭搜索"
+
+msgid "No matching wallpapers"
+msgstr "没有匹配的壁纸"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Keep only the latest {} history wallpapers?"
+msgstr "只保留最近的 {} 张历史壁纸？"
+
+msgid "Remove {n} wallpaper"
+msgid_plural "Remove {n} wallpapers"
+msgstr[0] "移除 {n} 张壁纸"
+
+msgid "{n} match"
+msgid_plural "{n} matches"
+msgstr[0] "{n} 个结果"
+
+msgid "Daily"
+msgstr "每日"
+
+msgid "Last applied"
+msgstr "上次应用"
+
+msgid "Set up lock screen"
+msgstr "设置锁屏"
+
+msgid "Enable extension…"
+msgstr "启用扩展…"
+
+msgid "View next steps"
+msgstr "查看下一步"
+
+msgid "Lock screen help"
+msgstr "锁屏帮助"
+
+msgid "Apply again"
+msgstr "重新应用"
+
+msgid "Show daily wallpaper"
+msgstr "显示每日壁纸"
+
+msgid "Sign out required"
+msgstr "需要注销"
+
+msgid "Sign out of GNOME and sign back in to load the extension."
+msgstr "请注销 GNOME 后重新登录，以加载扩展。"
+
+msgid "Spotlit cannot reach GNOME Extensions. Check your GNOME session."
+msgstr "Spotlit 无法连接到 GNOME 扩展服务。请检查当前的 GNOME 会话。"
+
+msgid "A separate lock screen wallpaper requires the Spotlit GNOME extension."
+msgstr "单独设置锁屏壁纸需要启用 Spotlit 的 GNOME 扩展。"
+
+msgid "Details and more actions"
+msgstr "详情与更多操作"
+
+msgid "More"
+msgstr "更多"
+
+msgid "Library changed. Review cleanup again."
+msgstr "图库已更改，请重新确认清理。"
+
+msgid "Enter a proxy address to save your changes."
+msgstr "输入代理地址后即可保存。"
+
+msgid "Unsaved proxy changes. Save before checking or downloading updates."
+msgstr "代理设置尚未保存。请先保存，再检查或下载更新。"
+
+msgid "Requires an active lock screen extension."
+msgstr "需要先启用锁屏扩展。"
+
+msgid "Update the extension to show wallpaper information."
+msgstr "更新扩展后即可显示壁纸信息。"
+
+msgid "Cleanup is available after the download finishes."
+msgstr "下载任务结束后即可清理。"
+
+msgid "No history to clear."
+msgstr "没有可清理的历史壁纸。"
+
+msgid "Keeps the daily wallpaper and favorites."
+msgstr "保留每日壁纸和所有收藏。"
+
+msgid "Keeps the latest wallpaper and favorites."
+msgstr "保留最新壁纸和所有收藏。"
+
+msgid "Library width"
+msgstr "图库宽度"
+
+msgid "Version and updates"
+msgstr "版本与更新"
+
+msgid "Network proxy"
+msgstr "网络代理"
+
+msgid "Save proxy changes before closing settings?"
+msgstr "关闭设置前保存代理更改？"
+
+msgid "Discard"
+msgstr "放弃更改"
+
+msgid "Save and close"
+msgstr "保存并关闭"
+
+msgid "Appearance and language"
+msgstr "外观与语言"
+
+msgid "Performance"
+msgstr "性能"
+
+msgid "GNOME extension"
+msgstr "GNOME 扩展"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Source and rotation"
+msgstr "壁纸来源与轮换"
+
+msgid "Lock screen appearance"
+msgstr "锁屏外观"
+
+msgid "Lock screen display"
+msgstr "锁屏显示"
+
+msgid "General"
+msgstr "常规"
+
+msgid "Wallpaper & Lock Screen"
+msgstr "壁纸与锁屏"
+
+msgid "Bing wallpapers"
+msgstr "必应壁纸"
+
+msgid "Download quality"
+msgstr "下载画质"
+
+msgid "Archive"
+msgstr "历史补录"

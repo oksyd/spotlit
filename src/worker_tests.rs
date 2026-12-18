@@ -334,7 +334,36 @@ fn history_limit_setting_prunes_old_history() -> std::result::Result<(), Box<dyn
         Arc::new(FakePlatform::default()),
     );
 
-    let event = worker.handle(Command::SetHistoryLimit(Some(1)));
+    assert!(matches!(
+        worker.handle(Command::SetHistoryLimit {
+            limit: Some(100),
+            approved_count: 0
+        }),
+        WorkerEvent::SettingsUpdated(_, _)
+    ));
+    for approved_count in [0, 2] {
+        let event = worker.handle(Command::SetHistoryLimit {
+            limit: Some(1),
+            approved_count,
+        });
+        assert!(matches!(
+            event,
+            WorkerEvent::ConfirmHistoryLimit { limit: 1, count: 1 }
+        ));
+        assert!(first.cached_path.exists());
+        assert_ne!(
+            core.lock()
+                .unwrap()
+                .config()
+                .max_history_wallpapers
+                .map(|n| n.get()),
+            Some(1)
+        );
+    }
+    let event = worker.handle(Command::SetHistoryLimit {
+        limit: Some(1),
+        approved_count: 1,
+    });
 
     let WorkerEvent::SettingsUpdated(message, snapshot) = event else {
         panic!("expected settings update");
@@ -607,6 +636,22 @@ fn auto_sync_library_rotation_respects_global_interval()
 }
 
 #[test]
+fn changing_bing_lookback_only_saves_the_preference()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let lock_screen = Arc::new(RecordingLockScreen::default());
+    let fixture = test_worker_with_lock_screen("archive-range", lock_screen.clone())?;
+    for (requested, expected) in [(30, 30), (100, 100), (99, 7)] {
+        assert!(
+            matches!(fixture.worker.handle(Command::SetBingHistoryDays(requested)),
+            WorkerEvent::ConfigUpdated(_, settings) if settings.config.bing_history_days == expected)
+        );
+    }
+    assert!(fixture.platform.bing_quality.lock().unwrap().is_none());
+    assert!(lock_screen.synced_paths()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn background_refresh_downloads_daily_wallpaper_without_applying()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let lock_screen = Arc::new(RecordingLockScreen::default());
@@ -629,6 +674,7 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
         panic!("expected refreshed snapshot");
     };
     assert!(!snapshot.config.auto_sync_lock_screen);
+    assert!(snapshot.current_is_daily);
     assert!(snapshot.last_applied.is_none());
     assert!(lock_screen.synced_paths()?.is_empty());
     let core = fixture.core.lock().expect("core lock");
@@ -1030,12 +1076,26 @@ fn cleaned_archive_does_not_return_on_refresh_after_restart()
     };
     platform.set_desktop_spotlight_creatives(vec![old.clone(), kept.clone()])?;
     let worker = open()?;
-    assert!(
-        matches!(worker.handle(Command::Scan), WorkerEvent::Snapshot(s) if s.wallpapers.len() == 2)
-    );
-    assert!(
-        matches!(worker.handle(Command::CleanCache), WorkerEvent::SettingsUpdated(_, s) if s.wallpapers.len() == 1)
-    );
+    let WorkerEvent::Snapshot(snapshot) = worker.handle(Command::Scan) else {
+        panic!("expected a library snapshot");
+    };
+    assert_eq!(snapshot.wallpapers.len(), 2);
+    let current = snapshot.current.unwrap().id;
+    let old_id = snapshot
+        .wallpapers
+        .iter()
+        .find(|item| item.id != current)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        worker.handle(Command::CleanCache { approved_ids: vec![current] }),
+        WorkerEvent::SettingsUpdated(_, s) if s.wallpapers.len() == 2
+    ));
+    assert!(matches!(
+        worker.handle(Command::CleanCache { approved_ids: vec![old_id] }),
+        WorkerEvent::SettingsUpdated(_, s) if s.wallpapers.len() == 1
+    ));
     drop(worker);
     // The download cache can outlive both the library entry and the seven-day feed.
     write_test_wallpaper_variant(&source.join("expired.png"), 5)?;
@@ -1289,6 +1349,58 @@ fn warm_thumbnails_generates_deferred_preview_cache()
 }
 
 #[test]
+fn loading_an_existing_library_repairs_more_than_one_thumbnail_batch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("worker-repair-archive-thumbnails");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), vec![])?;
+    let source = root.join("old-wallpaper.png");
+    for seed in 0..9 {
+        write_test_wallpaper_variant(&source, seed)?;
+        assert!(
+            core.import_wallpaper_file_deferred_thumbnail(&source)?
+                .is_some()
+        );
+    }
+    drop(core);
+    fs::remove_file(source)?;
+    let worker = Worker::new(
+        Arc::new(Mutex::new(SpotlitCore::open(paths.clone(), vec![])?)),
+        Arc::new(NoopLockScreen),
+        Arc::new(FakePlatform::default()),
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let handle = crate::worker::WorkerHandle::deferred(worker, move |event| {
+        let _ = send.send(event);
+    });
+    handle.dispatch(Command::LoadSnapshot).unwrap();
+    let filled = || -> std::result::Result<usize, Box<dyn std::error::Error>> {
+        match receive.recv_timeout(std::time::Duration::from_secs(30))? {
+            WorkerEvent::Snapshot(snapshot) | WorkerEvent::SettingsUpdated(_, snapshot) => {
+                Ok(snapshot
+                    .wallpapers
+                    .iter()
+                    .filter(|w| w.thumbnail_path.as_ref().is_some_and(|p| p.is_file()))
+                    .count())
+            }
+            _ => panic!("expected thumbnail snapshot"),
+        }
+    };
+    assert_eq!(filled()?, 0);
+    assert!((1..9).contains(&filled()?));
+    assert_eq!(filled()?, 9);
+    drop(handle);
+    let repaired = SpotlitCore::open(paths, vec![])?;
+    assert!(
+        repaired
+            .list_wallpapers()
+            .iter()
+            .all(|w| w.thumbnail_path.is_some())
+    );
+    Ok(())
+}
+
+#[test]
 fn importing_image_defers_thumbnail_generation()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = temp_root("worker-import-deferred-thumbnail");
@@ -1393,6 +1505,7 @@ fn lazy_worker_opens_core_when_snapshot_is_requested()
     let WorkerEvent::Snapshot(snapshot) = event else {
         panic!("expected lazy snapshot");
     };
+    assert!(!snapshot.current_is_daily);
     assert_eq!(snapshot.current.expect("current wallpaper").id, imported_id);
     assert_eq!(snapshot.wallpapers.len(), 1);
 

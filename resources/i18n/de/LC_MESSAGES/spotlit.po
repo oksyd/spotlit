@@ -31,15 +31,6 @@ msgstr "Software-Updates"
 msgid "Startup and background"
 msgstr "Start und Hintergrund"
 
-msgid "Appearance"
-msgstr "Darstellung"
-
-msgid "Release"
-msgstr "Version"
-
-msgid "Connection"
-msgstr "Verbindung"
-
 msgid "Wallpaper history"
 msgstr "Bildverlauf"
 
@@ -51,12 +42,6 @@ msgstr "Ordner öffnen"
 
 msgid "Cleanup"
 msgstr "Bereinigung"
-
-msgid "The current wallpaper and favorites are kept."
-msgstr "Das aktuelle Bild und die Favoriten bleiben erhalten."
-
-msgid "AUTOMATIC WALLPAPER"
-msgstr "AUTOMATISCHER WECHSEL"
 
 msgid "Wallpaper source"
 msgstr "Bildquelle"
@@ -109,19 +94,19 @@ msgstr "An Bildschirm anpassen"
 msgid "Daily Bing"
 msgstr "Tägliches Bing"
 
-msgid "Follow Desktop"
+msgid "Follow desktop"
 msgstr "Desktop folgen"
 
-msgid "Library Rotation"
+msgid "Library rotation"
 msgstr "Bibliothek durchwechseln"
 
-msgid "Favorites Rotation"
+msgid "Favorites rotation"
 msgstr "Favoriten durchwechseln"
 
 msgid "Mode"
 msgstr "Modus"
 
-msgid "Rotation Interval"
+msgid "Rotation interval"
 msgstr "Wechselintervall"
 
 msgid "Update GNOME Lock Screen Extension"
@@ -578,14 +563,9 @@ msgstr "Warte auf Hintergrundbild"
 msgid "Show Current Wallpaper"
 msgstr "Aktuelles Bild anzeigen"
 
-msgid "Current"
-msgstr "Aktuell"
 
 msgid "Hide Wallpaper Details"
 msgstr "Bilddetails ausblenden"
-
-msgid "Show Wallpaper Details"
-msgstr "Bilddetails anzeigen"
 
 msgid "Hide"
 msgstr "Ausblenden"
@@ -716,12 +696,6 @@ msgstr "30 Min."
 msgid "60 min"
 msgstr "60 Min."
 
-msgid "GNOME LOCK SCREEN"
-msgstr "GNOME-SPERRBILDSCHIRM"
-
-msgid "Extension"
-msgstr "Erweiterung"
-
 msgid "Install"
 msgstr "Installieren"
 
@@ -752,7 +726,7 @@ msgstr "Anzeige"
 msgid "Lock Screen Display"
 msgstr "Sperrbildschirm-Anzeige"
 
-msgid "Plugged In"
+msgid "Plugged in"
 msgstr "Netzbetrieb"
 
 msgid "Always"
@@ -761,13 +735,13 @@ msgstr "Immer"
 msgid "APP"
 msgstr "APP"
 
-msgid "Start at Login"
+msgid "Start at login"
 msgstr "Beim Anmelden starten"
 
-msgid "Keep Running in Background"
+msgid "Keep running in background"
 msgstr "Im Hintergrund weiterlaufen"
 
-msgid "Automatic Update Checks"
+msgid "Automatically check for updates"
 msgstr "Automatisch nach Updates suchen"
 
 msgid "Theme"
@@ -776,7 +750,7 @@ msgstr "Design"
 msgid "Language"
 msgstr "Sprache"
 
-msgid "Interface Language"
+msgid "Interface language"
 msgstr "Oberflächensprache"
 
 msgid "English"
@@ -827,20 +801,11 @@ msgstr "Miniaturansichten"
 msgid "STORAGE"
 msgstr "SPEICHER"
 
-msgid "Saved Limit"
+msgid "History limit"
 msgstr "Speicherlimit"
 
 msgid "Saved Wallpaper Limit"
 msgstr "Limit gespeicherter Bilder"
-
-msgid "100"
-msgstr "100"
-
-msgid "250"
-msgstr "250"
-
-msgid "500"
-msgstr "500"
 
 msgid "Folders"
 msgstr "Ordner"
@@ -865,9 +830,6 @@ msgstr "Cache"
 
 msgid "Clearing"
 msgstr "Leeren"
-
-msgid "Confirm Clear"
-msgstr "Leeren bestätigen"
 
 msgid "Clear Cache"
 msgstr "Cache leeren"
@@ -908,17 +870,14 @@ msgstr "Schließen"
 msgid "Settings Category"
 msgstr "Einstellungskategorie"
 
-msgid "Wallpaper"
-msgstr "Hintergrundbild"
-
-msgid "App"
-msgstr "App"
-
 msgid "Storage"
 msgstr "Speicher"
 
 msgid "Downloading update"
 msgstr "Update wird heruntergeladen"
+
+msgid "Preparing download"
+msgstr "Download wird vorbereitet"
 
 msgid "Ready to install v{}"
 msgstr "Bereit zur Installation von v{}"
@@ -974,7 +933,7 @@ msgstr "Update-Download fehlgeschlagen: {}"
 msgid "Update install failed: {}"
 msgstr "Update-Installation fehlgeschlagen: {}"
 
-msgid "Update Proxy"
+msgid "Proxy for updates"
 msgstr "Update-Proxy"
 
 msgid "Environment"
@@ -1007,8 +966,206 @@ msgstr "Ungültige HTTP-Proxy-Adresse"
 msgid "Invalid proxy mode"
 msgstr "Ungültiger Proxy-Modus"
 
-msgid "Show Wallpaper Information"
+msgid "Show wallpaper information"
 msgstr "Bildinformationen anzeigen"
 
 msgid "Wallpaper information setting saved"
 msgstr "Anzeige der Bildinformationen gespeichert"
+
+msgid "Look back"
+msgstr "Zeitraum"
+
+msgid "{} days"
+msgstr "{} Tage"
+
+msgid "US edition"
+msgstr "US-Ausgabe"
+
+msgid "Download ({})"
+msgstr "Herunterladen ({})"
+
+msgid "Checking archive"
+msgstr "Archiv wird geprüft"
+
+msgid "Stop download"
+msgstr "Download stoppen"
+
+msgid "Find missing wallpapers"
+msgstr "Fehlende Bilder suchen"
+
+msgid "Download progress"
+msgstr "Downloadfortschritt"
+
+msgid "Could not read the archive. Try again."
+msgstr "Archiv nicht lesbar. Bitte erneut versuchen."
+
+msgid "Processed {} of {}"
+msgstr "{} von {} verarbeitet"
+
+msgid "No wallpapers to download."
+msgstr "Keine Bilder zum Herunterladen."
+
+msgid "Stopped. Added: {}. Failed: {}."
+msgstr "Gestoppt. Hinzugefügt: {}. Fehlgeschlagen: {}."
+
+msgid "Added: {}. Failed: {}."
+msgstr "Hinzugefügt: {}. Fehlgeschlagen: {}."
+
+msgid "Dates unavailable in the index: {}"
+msgstr "Tage ohne Archiveintrag: {}"
+
+msgid "Skipped due to the library limit: {}"
+msgstr "Wegen Bibliothekslimit übersprungen: {}"
+msgid "Search wallpapers"
+msgstr "Hintergrundbilder suchen"
+
+msgid "Search favorites"
+msgstr "Favoriten durchsuchen"
+
+msgid "Search"
+msgstr "Suchen"
+
+msgid "Close search"
+msgstr "Suche schließen"
+
+msgid "No matching wallpapers"
+msgstr "Keine passenden Bilder"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Keep only the latest {} history wallpapers?"
+msgstr "Nur die letzten {} Bilder im Verlauf behalten?"
+
+msgid "Remove {n} wallpaper"
+msgid_plural "Remove {n} wallpapers"
+msgstr[0] "{n} Bild entfernen"
+msgstr[1] "{n} Bilder entfernen"
+
+msgid "{n} match"
+msgid_plural "{n} matches"
+msgstr[0] "{n} Treffer"
+msgstr[1] "{n} Treffer"
+
+msgid "Daily"
+msgstr "Tagesbild"
+
+msgid "Last applied"
+msgstr "Zuletzt gesetzt"
+
+msgid "Set up lock screen"
+msgstr "Sperrbild einrichten"
+
+msgid "Enable extension…"
+msgstr "Erweiterung aktivieren…"
+
+msgid "View next steps"
+msgstr "Nächste Schritte"
+
+msgid "Lock screen help"
+msgstr "Hilfe zum Sperrbild"
+
+msgid "Apply again"
+msgstr "Erneut anwenden"
+
+msgid "Show daily wallpaper"
+msgstr "Tagesbild anzeigen"
+
+msgid "Sign out required"
+msgstr "Abmeldung erforderlich"
+
+msgid "Sign out of GNOME and sign back in to load the extension."
+msgstr "Melden Sie sich bei GNOME ab und wieder an, um die Erweiterung zu laden."
+
+msgid "Spotlit cannot reach GNOME Extensions. Check your GNOME session."
+msgstr "Spotlit kann den GNOME-Erweiterungsdienst nicht erreichen. Prüfen Sie Ihre GNOME-Sitzung."
+
+msgid "A separate lock screen wallpaper requires the Spotlit GNOME extension."
+msgstr "Für ein eigenes Sperrbild ist die GNOME-Erweiterung von Spotlit erforderlich."
+
+msgid "Details and more actions"
+msgstr "Details und weitere Aktionen"
+
+msgid "More"
+msgstr "Mehr"
+
+msgid "Library changed. Review cleanup again."
+msgstr "Bibliothek geändert. Bereinigung erneut prüfen."
+
+msgid "Enter a proxy address to save your changes."
+msgstr "Zum Speichern eine Proxy-Adresse eingeben."
+
+msgid "Unsaved proxy changes. Save before checking or downloading updates."
+msgstr "Proxy geändert. Vor der Update-Suche oder dem Download speichern."
+
+msgid "Requires an active lock screen extension."
+msgstr "Erfordert eine aktive Sperrbildschirm-Erweiterung."
+
+msgid "Update the extension to show wallpaper information."
+msgstr "Für Bildinformationen die Erweiterung aktualisieren."
+
+msgid "Cleanup is available after the download finishes."
+msgstr "Bereinigung nach Abschluss des Downloads möglich."
+
+msgid "No history to clear."
+msgstr "Keine Bilder zu entfernen."
+
+msgid "Keeps the daily wallpaper and favorites."
+msgstr "Das Tagesbild und die Favoriten bleiben erhalten."
+
+msgid "Keeps the latest wallpaper and favorites."
+msgstr "Das neueste Bild und die Favoriten bleiben erhalten."
+
+msgid "Library width"
+msgstr "Breite der Bibliothek"
+
+msgid "Version and updates"
+msgstr "Version und Updates"
+
+msgid "Network proxy"
+msgstr "Netzwerkproxy"
+
+msgid "Save proxy changes before closing settings?"
+msgstr "Proxy-Einstellungen vor dem Schließen speichern?"
+
+msgid "Discard"
+msgstr "Verwerfen"
+
+msgid "Save and close"
+msgstr "Speichern und schließen"
+
+msgid "Appearance and language"
+msgstr "Darstellung und Sprache"
+
+msgid "Performance"
+msgstr "Leistung"
+
+msgid "GNOME extension"
+msgstr "GNOME-Erweiterung"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Source and rotation"
+msgstr "Bildquelle und Wechsel"
+
+msgid "Lock screen appearance"
+msgstr "Darstellung des Sperrbilds"
+
+msgid "Lock screen display"
+msgstr "Bildschirm bei Sperre"
+
+msgid "General"
+msgstr "Allgemein"
+
+msgid "Wallpaper & Lock Screen"
+msgstr "Bild & Sperrbildschirm"
+
+msgid "Bing wallpapers"
+msgstr "Bing-Hintergrundbilder"
+
+msgid "Download quality"
+msgstr "Downloadqualität"
+
+msgid "Archive"
+msgstr "Bildarchiv"

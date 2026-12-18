@@ -1,0 +1,143 @@
+import { UpdateStatus } from "models.slint";
+
+export global I18n {
+  public pure function message(value: string) -> string {
+    if value == "Added to favorites" { return @tr("Added to favorites"); }
+    if value == "Adding favorite" { return @tr("Adding favorite"); }
+    if value == "Applying wallpaper" { return @tr("Applying wallpaper"); }
+    if value == "Auto sync enabled and synced" { return @tr("Auto sync enabled and synced"); }
+    if value == "Background setting saved" { return @tr("Background setting saved"); }
+    if value == "Bing Wallpaper" { return @tr("Bing Wallpaper"); }
+    if value == "Blur setting request failed" { return @tr("Blur setting request failed"); }
+    if value == "Clean cache request failed" { return @tr("Could not clear wallpaper history"); }
+    if value == "Library changed. Review cleanup again." { return @tr("Library changed. Review cleanup again."); }
+    if value == "Cache cleaned" { return @tr("Wallpaper history cleared"); }
+    if value == "Check failed" { return @tr("Check failed"); }
+    if value == "Checking for updates" { return @tr("Checking for updates"); }
+    if value == "Clearing cache" { return @tr("Clearing wallpaper history"); }
+    if value == "Current Desktop" { return @tr("Current Desktop"); }
+    if value == "Current version" { return @tr("Current version"); }
+    if value == "Disabled" { return @tr("Disabled"); }
+    if value == "Export canceled" { return @tr("Export canceled"); }
+    if value == "Export request failed" { return @tr("Export request failed"); }
+    if value == "Extension install request failed" { return @tr("Extension install request failed"); }
+    if value == "Extension request failed" { return @tr("Extension request failed"); }
+    if value == "Favorite request failed" { return @tr("Favorite request failed"); }
+    if value == "German" { return @tr("German"); }
+    if value == "GNOME extension disabled" { return @tr("GNOME extension disabled"); }
+    if value == "GNOME extension enabled" { return @tr("GNOME extension enabled"); }
+    if value == "GNOME extension installed" { return @tr("GNOME extension installed"); }
+    if value == "GNOME extension updated" { return @tr("GNOME extension updated"); }
+    if value == "GNOME extension update requires signing out" { return @tr("GNOME extension update requires signing out"); }
+    if value == "GNOME extension update pending" { return @tr("GNOME extension update pending"); }
+    if value == "GNOME extension updated without signing out" { return @tr("GNOME extension updated without signing out"); }
+    if value == "platform operation failed: GNOME extension update failed; previous version restored" { return @tr("GNOME extension update failed; previous version restored"); }
+    if value == "platform operation failed: GNOME extension update failed" { return @tr("GNOME extension update failed"); }
+    if value == "History limit saved" { return @tr("History limit saved"); }
+    if value == "Import canceled" { return @tr("Import canceled"); }
+    if value == "Import request failed" { return @tr("Import request failed"); }
+    if value == "Library" { return @tr("Library"); }
+    if value == "Library refreshed" { return @tr("Library refreshed"); }
+    if value == "Library up to date" { return @tr("Library up to date"); }
+    if value == "Language setting saved" { return @tr("Language setting saved"); }
+    if value == "Light" { return @tr("Light"); }
+    if value == "Lock Screen" { return @tr("Lock Screen"); }
+    if value == "Lock screen blur saved" { return @tr("Lock screen blur saved"); }
+    if value == "Lock screen display request failed" { return @tr("Lock screen display request failed"); }
+    if value == "Lock screen display saved" { return @tr("Lock screen display saved"); }
+    if value == "Wallpaper information setting saved" { return @tr("Wallpaper information setting saved"); }
+    if value == "No releases published" { return @tr("No releases published"); }
+    if value == "Not Installed" { return @tr("Not Installed"); }
+    if value == "Open folder request failed" { return @tr("Open folder request failed"); }
+    if value == "Open release page request failed" { return @tr("Open release page request failed"); }
+    if value == "Open web page request failed" { return @tr("Open web page request failed"); }
+    if value == "Opened current image" { return @tr("Opened current image"); }
+    if value == "Opened data folder" { return @tr("Opened data folder"); }
+    if value == "Opened favorites folder" { return @tr("Opened favorites folder"); }
+    if value == "Opened logs folder" { return @tr("Opened logs folder"); }
+    if value == "Opened Spotlit release page" { return @tr("Opened Spotlit release page"); }
+    if value == "Opened wallpaper info" { return @tr("Opened wallpaper info"); }
+    if value == "Opening" { return @tr("Opening"); }
+    if value == "Opening data folder" { return @tr("Opening data folder"); }
+    if value == "Opening export dialog" { return @tr("Opening export dialog"); }
+    if value == "Opening favorites folder" { return @tr("Opening favorites folder"); }
+    if value == "Opening file" { return @tr("Opening file"); }
+    if value == "Opening import dialog" { return @tr("Opening import dialog"); }
+    if value == "Opening logs folder" { return @tr("Opening logs folder"); }
+    if value == "Opening release page" { return @tr("Opening release page"); }
+    if value == "Opening web page" { return @tr("Opening web page"); }
+    if value == "Preview cache updated" { return @tr("Preview cache updated"); }
+    if value == "Ready" { return @tr("Ready"); }
+    if value == "Refresh request failed" { return @tr("Refresh request failed"); }
+    if value == "Refreshing library" { return @tr("Refreshing library"); }
+    if value == "Remove request failed" { return @tr("Remove request failed"); }
+    if value == "Removed from favorites" { return @tr("Removed from favorites"); }
+    if value == "Removing favorite" { return @tr("Removing favorite"); }
+    if value == "Removing wallpaper" { return @tr("Removing wallpaper"); }
+    if value == "Restart Required" { return @tr("Restart Required"); }
+    if value == "Reveal request failed" { return @tr("Reveal request failed"); }
+    if value == "Saving settings" { return @tr("Saving settings"); }
+    if value == "Selected file is not a supported landscape wallpaper" { return @tr("Selected file is not a supported landscape wallpaper"); }
+    if value == "Settings request failed" { return @tr("Settings request failed"); }
+    if value == "Settings saved" { return @tr("Settings saved"); }
+    if value == "Simplified Chinese" { return @tr("Simplified Chinese"); }
+    if value == "Soft" { return @tr("Soft"); }
+    if value == "Startup setting saved" { return @tr("Startup setting saved"); }
+    if value == "Sync interval saved" { return @tr("Sync interval saved"); }
+    if value == "Sync request failed" { return @tr("Sync request failed"); }
+    if value == "System" { return @tr("System"); }
+    if value == "System (Dark)" { return @tr("System (Dark)"); }
+    if value == "System (Light)" { return @tr("System (Light)"); }
+    if value == "Theme setting saved" { return @tr("Theme setting saved"); }
+    if value == "Unavailable" { return @tr("Unavailable"); }
+    if value == "Unlimited" { return @tr("Unlimited"); }
+    if value == "Unsupported" { return @tr("Unsupported"); }
+    if value == "Update check could not be started" { return @tr("Update check could not be started"); }
+    if value == "Update download could not be started" { return @tr("Update download could not be started"); }
+    if value == "Update install could not be started" { return @tr("Update install could not be started"); }
+    if value == "Update setting saved" { return @tr("Update setting saved"); }
+    if value == "Update proxy saved" { return @tr("Update proxy saved"); }
+    if value == "Invalid HTTP proxy address" { return @tr("Invalid HTTP proxy address"); }
+    if value == "Invalid proxy mode" { return @tr("Invalid proxy mode"); }
+    if value == "Update installed; restart Spotlit to finish" { return @tr("Update installed; restart Spotlit to finish"); }
+    if value == "Update installation cancelled" { return @tr("Update installation cancelled"); }
+    if value == "Restart failed; close and reopen Spotlit" { return @tr("Restart failed; close and reopen Spotlit"); }
+    if value == "Wallpaper applied" { return @tr("Wallpaper applied"); }
+    if value == "Wallpaper source saved" { return @tr("Wallpaper source saved"); }
+    if value == "Dark" { return @tr("Dark"); }
+    if value == "Clear" { return @tr("Clear"); }
+    if value == "Favorites" { return @tr("Favorites"); }
+    return value;
+  }
+
+  public pure function update-status(status: UpdateStatus, version: string, has-transfer: bool) -> string {
+    if status == UpdateStatus.current { return @tr("Current version v{}", version); }
+    if status == UpdateStatus.checking { return @tr("Checking for updates"); }
+    if status == UpdateStatus.no-release { return @tr("No releases published"); }
+    if status == UpdateStatus.available { return @tr("Version v{} available", version); }
+    if status == UpdateStatus.downloading { return has-transfer ? @tr("Downloading update") : @tr("Preparing download"); }
+    if status == UpdateStatus.ready { return @tr("Ready to install v{}", version); }
+    if status == UpdateStatus.installing { return @tr("Preparing installation"); }
+    if status == UpdateStatus.installed { return @tr("Restart to use v{}", version); }
+    if status == UpdateStatus.up-to-date { return @tr("Up to date (v{})", version); }
+    if status == UpdateStatus.check-failed { return @tr("Check failed"); }
+    if status == UpdateStatus.download-failed { return @tr("Download failed"); }
+    if status == UpdateStatus.install-failed { return @tr("Installation failed"); }
+    return @tr("Not checked");
+  }
+
+  public pure function wallpaper-count(count: int) -> string { return @tr("{n} wallpaper" | "{n} wallpapers" % count); }
+  public pure function favorite-count(count: int) -> string { return @tr("{n} favorite" | "{n} favorites" % count); }
+  public pure function sync-interval(minutes: int) -> string { return @tr("{} minutes", minutes); }
+  public pure function sync-time(timestamp: string) -> string { return @tr("Sync {}", timestamp); }
+  public pure function update-check-failed(error: string) -> string { return @tr("Update check failed: {}", error); }
+  public pure function update-download-failed(error: string) -> string { return @tr("Update download failed: {}", error); }
+  public pure function update-install-failed(error: string) -> string { return @tr("Update install failed: {}", error); }
+  public pure function failed(error: string) -> string { return @tr("Failed: {}", error); }
+  public pure function cache-cleaned(count: string) -> string { return @tr("Wallpaper history cleared: {} removed", count); }
+  public pure function history-limit-removed(count: string) -> string { return @tr("History limit saved: {} wallpapers removed", count); }
+  public pure function imported(value: string) -> string { return @tr("Imported {}", value); }
+  public pure function exported(value: string) -> string { return @tr("Exported to {}", value); }
+  public pure function opened(value: string) -> string { return @tr("Opened {}", value); }
+  public pure function removed(value: string) -> string { return @tr("Removed {}", value); }
+}
