@@ -1,6 +1,6 @@
 import { BodyText, Button, SettingRow, SettingsHint, SettingsSection, ToggleRow } from "../foundation.slint";
 import { LockScreenState, WallpaperPolicy, BlurPolicy, DisplayPolicy } from "../models.slint";
-import { ChoiceField, ChoiceSegments, LanguageChoice } from "controls.slint";
+import { ChoiceField, ChoiceSegments, LanguageChoice, SettingsPageLayout } from "controls.slint";
 
 component ExtensionRow inherits SettingRow {
   in property <LockScreenState> state;
@@ -48,10 +48,7 @@ component ExtensionRow inherits SettingRow {
   }
 }
 
-export component WallpaperPage inherits VerticalLayout {
-  in property <length> page-width: 460px;
-  in property <bool> dark-theme: false;
-  in property <bool> controls-enabled: true;
+export component WallpaperPage inherits SettingsPageLayout {
   in property <bool> auto-sync-enabled: false;
   in property <LockScreenState> lock-screen-state;
   in property <bool> can-apply;
@@ -72,9 +69,6 @@ export component WallpaperPage inherits VerticalLayout {
   callback caption-language-selected(string);
   callback wallpaper-source-selected(string);
   callback sync-interval-selected(int);
-
-  width: root.page-width;
-  spacing: 14px;
 
   if !root.can-apply: SettingsSection {
     width: root.page-width;

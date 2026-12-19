@@ -6,6 +6,7 @@ use std::{
 
 use crate::core::{
     AppConfig, AppliedWallpaper, LanguageMode, ThemeMode, Wallpaper, WallpaperSource,
+    bing_information,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
@@ -40,6 +41,8 @@ pub(crate) struct PreparedWallpaperItem {
     pub(crate) list_subtitle: String,
     pub(crate) search_text: String,
     pub(crate) caption: String,
+    pub(crate) credit: String,
+    pub(crate) description: String,
     pub(crate) details: String,
     pub(crate) sync_timestamp: Option<String>,
     pub(crate) image_path: String,
@@ -151,25 +154,11 @@ pub(crate) fn apply_prepared_snapshot(app: &MainWindow, snapshot: &PreparedSnaps
     app.set_pending_clean_cache(false);
     crate::i18n::select_language(snapshot.config.language);
 
-    let previous_current_id = app.get_current_id();
-    let previous_current_image_path = app.get_current_image_path();
-    let previous_current_preview = app.get_current_preview();
-    let previous_current_preview_path = app.get_current_preview_path();
-    let previous_current_preview_ready = app.get_current_preview_ready();
-
     let current = snapshot
         .current
         .as_ref()
         .map(|wallpaper| to_wallpaper_item(app, wallpaper));
-    set_current_preview(
-        app,
-        &previous_current_id,
-        &previous_current_image_path,
-        &previous_current_preview,
-        &previous_current_preview_path,
-        previous_current_preview_ready,
-        current.as_ref(),
-    );
+    set_current_preview(app, current.as_ref());
     set_current(app, current.as_ref());
     app.set_current_is_daily(snapshot.current_is_daily);
     let (applied_id, applied_time) = match &snapshot.last_applied {
@@ -247,6 +236,7 @@ pub(crate) fn apply_favorite_optimistic(app: &MainWindow, id: &str, favorite: bo
 }
 
 pub(crate) fn apply_selected_preview(app: &MainWindow, image: Image, path: SharedString) {
+    app.set_selected_preview_failed(false);
     if should_keep_preview(
         &app.get_selected_preview(),
         &image,
@@ -267,6 +257,7 @@ pub(crate) fn apply_selected_preview(app: &MainWindow, image: Image, path: Share
 }
 
 pub(crate) fn clear_selected_preview(app: &MainWindow) {
+    app.set_selected_preview_failed(false);
     if !app.get_selected_preview_ready() && app.get_selected_preview_path().is_empty() {
         return;
     }
@@ -534,6 +525,8 @@ fn same_wallpaper_item(current: &WallpaperItem, next: &WallpaperItem) -> bool {
         && current.list_subtitle == next.list_subtitle
         && current.search_text == next.search_text
         && current.caption == next.caption
+        && current.credit == next.credit
+        && current.description == next.description
         && current.details == next.details
         && current.image_path == next.image_path
         && current.info_url == next.info_url
@@ -553,45 +546,52 @@ fn restore_cached_thumbnails(items: &mut [WallpaperItem]) {
     }
 }
 
-fn set_current_preview(
-    app: &MainWindow,
-    previous_current_id: &SharedString,
-    previous_current_image_path: &SharedString,
-    previous_preview: &Image,
-    previous_preview_path: &SharedString,
-    previous_preview_ready: bool,
-    current: Option<&WallpaperItem>,
-) {
+fn set_current_preview(app: &MainWindow, current: Option<&WallpaperItem>) {
     let Some(current) = current else {
+        app.set_current_preview_failed(false);
         clear_current_preview(app);
         return;
     };
 
     let preview_source_path = display_preview_source_path(current);
-    if previous_current_id == &current.id
-        && previous_current_image_path == &current.image_path
+    let same_source = app.get_current_id() == current.id
+        && app.get_current_image_path() == current.image_path
+        && app.get_current_preview_source_path() == preview_source_path;
+    if !same_source {
+        app.set_current_preview_failed(false);
+    }
+    let previous_preview = app.get_current_preview();
+    if same_source
         && !preview_source_path.is_empty()
-        && previous_preview_path == &preview_source_path
-        && previous_preview_ready
-        && image_has_pixels(previous_preview)
+        && app.get_current_preview_path() == preview_source_path
+        && app.get_current_preview_ready()
+        && image_has_pixels(&previous_preview)
     {
         image_cache::remember_display_preview(
             current.id.as_str(),
             preview_source_path.as_str(),
-            previous_preview,
+            &previous_preview,
         );
     } else if let Some(preview) =
         image_cache::display_preview(current.id.as_str(), preview_source_path.as_str())
     {
         apply_current_preview(app, preview, preview_source_path);
-    } else if let Some(preview) = current_preview_placeholder(current) {
-        apply_current_preview(app, preview, current.preview_path.clone());
+    } else if let Some(thumbnail) = image_cache::list_thumbnail(current.preview_path.as_str()) {
+        apply_current_thumbnail(app, thumbnail);
     } else {
         clear_current_preview(app);
     }
 }
 
+pub(crate) fn apply_current_thumbnail(app: &MainWindow, image: Image) {
+    // A thumbnail is visible, but must not satisfy a full-size preview request.
+    app.set_current_preview(image);
+    app.set_current_preview_path(SharedString::default());
+    app.set_current_preview_ready(true);
+}
+
 pub(crate) fn apply_current_preview(app: &MainWindow, image: Image, path: SharedString) {
+    app.set_current_preview_failed(false);
     if should_keep_preview(
         &app.get_current_preview(),
         &image,
@@ -659,6 +659,18 @@ fn set_current(app: &MainWindow, current: Option<&WallpaperItem>) {
         app.get_current_caption(),
         current.map(|item| item.caption.clone()).unwrap_or_default(),
         |value| app.set_current_caption(value),
+    );
+    set_shared_string_if_changed(
+        app.get_current_credit(),
+        current.map(|item| item.credit.clone()).unwrap_or_default(),
+        |value| app.set_current_credit(value),
+    );
+    set_shared_string_if_changed(
+        app.get_current_description(),
+        current
+            .map(|item| item.description.clone())
+            .unwrap_or_default(),
+        |value| app.set_current_description(value),
     );
     let Some(current) = current else {
         set_bool_if_changed(app.get_has_current(), false, |value| {
@@ -771,12 +783,29 @@ fn prepare_wallpaper_item(wallpaper: &Wallpaper, zone: &TimeZone) -> PreparedWal
     let id = wallpaper.id.to_string();
 
     let seen = zone.to_datetime(wallpaper.seen_at());
-    let title = ui_wallpaper_title(wallpaper);
-    let caption = wallpaper_caption(wallpaper, &title);
+    // Bing archives may include a full article in addition to the scene and byline.
+    let metadata = &wallpaper.spotlight;
+    let (scene, credit) = bing_information(metadata.copyright.as_deref().unwrap_or_default());
+    let (description, inline_credit) =
+        bing_information(metadata.caption.as_deref().unwrap_or_default());
+    let title = ui_wallpaper_title(wallpaper, description);
+    let distinct = |value: &&str| !value.eq_ignore_ascii_case(&title);
+    let description = english_visible_text(description).filter(distinct);
+    let caption = english_visible_text(scene)
+        .filter(distinct)
+        .or(description)
+        .unwrap_or_default();
+    let credit = credit
+        .or(inline_credit)
+        .filter(distinct)
+        .unwrap_or_default();
+    let description = description
+        .filter(|text| !text.eq_ignore_ascii_case(caption))
+        .unwrap_or_default();
     let date = seen.date().to_string();
     let search_text = [
         Some(title.as_str()),
-        Some(caption.as_str()),
+        Some(caption),
         Some(date.as_str()),
         wallpaper
             .source_path
@@ -797,7 +826,9 @@ fn prepare_wallpaper_item(wallpaper: &Wallpaper, zone: &TimeZone) -> PreparedWal
         id,
         title,
         list_subtitle: format!("{}×{} · {}", wallpaper.width, wallpaper.height, seen.date()),
-        caption,
+        caption: caption.to_owned(),
+        credit: credit.to_owned(),
+        description: description.to_owned(),
         details: format!(
             "{} x {} | {}",
             wallpaper.width,
@@ -835,6 +866,8 @@ fn to_wallpaper_item(app: &MainWindow, wallpaper: &PreparedWallpaperItem) -> Wal
         list_subtitle: wallpaper.list_subtitle.as_str().into(),
         search_text: wallpaper.search_text.as_str().into(),
         caption: wallpaper.caption.as_str().into(),
+        credit: wallpaper.credit.as_str().into(),
+        description: wallpaper.description.as_str().into(),
         details: details.into(),
         image_path: wallpaper.image_path.as_str().into(),
         info_url: wallpaper.info_url.as_str().into(),
@@ -845,21 +878,12 @@ fn to_wallpaper_item(app: &MainWindow, wallpaper: &PreparedWallpaperItem) -> Wal
     }
 }
 
-fn display_preview_source_path(item: &WallpaperItem) -> SharedString {
+pub(crate) fn display_preview_source_path(item: &WallpaperItem) -> SharedString {
     if item.preview_path.is_empty() {
         return item.image_path.clone();
     }
 
     item.preview_path.clone()
-}
-
-fn current_preview_placeholder(item: &WallpaperItem) -> Option<Image> {
-    if item.preview_path.is_empty() {
-        return None;
-    }
-
-    image_cache::display_preview(item.id.as_str(), item.preview_path.as_str())
-        .or_else(|| image_cache::list_thumbnail(item.preview_path.as_str()))
 }
 
 fn image_has_pixels(image: &Image) -> bool {
@@ -890,27 +914,6 @@ fn format_timestamp(timestamp: Timestamp, time_zone: TimeZone) -> String {
         .to_string()
 }
 
-fn wallpaper_caption(wallpaper: &Wallpaper, title: &str) -> String {
-    let mut parts = Vec::new();
-
-    if let Some(caption) = english_visible_text(wallpaper.spotlight.caption.as_deref())
-        && !caption.eq_ignore_ascii_case(title)
-    {
-        parts.push(caption.to_string());
-    }
-
-    if let Some(copyright) = english_visible_text(wallpaper.spotlight.copyright.as_deref())
-        && !copyright.eq_ignore_ascii_case(title)
-        && !parts
-            .iter()
-            .any(|part| copyright.eq_ignore_ascii_case(part))
-    {
-        parts.push(copyright.to_string());
-    }
-
-    parts.join(" · ")
-}
-
 impl WallpaperItem {
     /// A readable fallback for imports without provider metadata. Never rename the source.
     pub fn local_title(path: &std::path::Path) -> Option<String> {
@@ -924,14 +927,14 @@ impl WallpaperItem {
     }
 }
 
-fn ui_wallpaper_title(wallpaper: &Wallpaper) -> String {
+fn ui_wallpaper_title(wallpaper: &Wallpaper, caption: Option<&str>) -> String {
     if wallpaper.spotlight.is_empty()
         && let Some(title) = WallpaperItem::local_title(&wallpaper.source_path)
     {
         return title;
     }
     english_visible_text(wallpaper.spotlight.title.as_deref())
-        .or_else(|| english_visible_text(wallpaper.spotlight.caption.as_deref()))
+        .or_else(|| english_visible_text(caption))
         .map(ToOwned::to_owned)
         .or_else(|| {
             wallpaper
@@ -1207,19 +1210,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wallpaper_details_use_one_time_zone_without_changing_metadata() {
-        let wallpaper = Wallpaper {
+    fn wallpaper_with_metadata(spotlight: SpotlightMetadata) -> Wallpaper {
+        Wallpaper {
             id: WallpaperId::new("id"),
             source_path: "source.jpg".into(),
             cached_path: "cached.jpg".into(),
             thumbnail_path: None,
             favorite_path: None,
-            spotlight: SpotlightMetadata {
-                title: Some("Original wallpaper title".to_string()),
-                caption: Some("Original wallpaper caption".to_string()),
-                ..SpotlightMetadata::default()
-            },
+            spotlight,
             width: 1920,
             height: 1080,
             sha256: "sha256".to_string(),
@@ -1228,7 +1226,54 @@ mod tests {
             last_seen_at: Some("2026-12-01T23:30:00Z".parse().unwrap()),
             favorited_at: None,
             last_synced_at: Some("2026-12-02T00:30:00Z".parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn archive_preview_keeps_the_scene_and_credit_ahead_of_the_article() {
+        let article = "A description of the harbor and the lighthouse. ".repeat(20);
+        let mut wallpaper = wallpaper_with_metadata(SpotlightMetadata {
+            title: Some("Morning light".into()),
+            caption: Some(article.clone()),
+            copyright: Some("Harbor (north shore), Maine (© A. Example / Agency)".into()),
+            ..Default::default()
+        });
+        let item = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert_eq!(item.caption, "Harbor (north shore), Maine");
+        assert_eq!(item.credit, "© A. Example / Agency");
+        assert_eq!(item.description, article.trim());
+        assert!(item.search_text.contains("lighthouse"));
+        assert!(item.search_text.contains("a. example"));
+
+        wallpaper.spotlight.caption = wallpaper.spotlight.title.clone();
+        wallpaper.spotlight.copyright = Some("Maine（© A. Example）".into());
+        let daily = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert_eq!(daily.caption, "Maine");
+        assert_eq!(daily.credit, "© A. Example");
+        assert!(daily.description.is_empty());
+
+        wallpaper.spotlight.copyright = Some("© A. Example".into());
+        let byline = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert!(byline.caption.is_empty());
+        assert_eq!(byline.credit, "© A. Example");
+
+        wallpaper.spotlight = SpotlightMetadata {
+            caption: Some("Maine (© A. Example)".into()),
+            ..Default::default()
         };
+        let fallback = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert_eq!(fallback.title, "Maine");
+        assert!(fallback.caption.is_empty());
+        assert_eq!(fallback.credit, "© A. Example");
+    }
+
+    #[test]
+    fn wallpaper_details_use_one_time_zone_without_changing_metadata() {
+        let wallpaper = wallpaper_with_metadata(SpotlightMetadata {
+            title: Some("Original wallpaper title".to_string()),
+            caption: Some("Original wallpaper caption".to_string()),
+            ..Default::default()
+        });
         let zone = TimeZone::get("Asia/Shanghai").unwrap();
         let item = prepare_wallpaper_item(&wallpaper, &zone);
         assert_eq!(item.list_subtitle, "1920×1080 · 2026-12-02");
@@ -1457,6 +1502,8 @@ mod tests {
             list_subtitle: "1920×1080 · 2026-12-01".into(),
             search_text: Default::default(),
             caption: "".into(),
+            credit: Default::default(),
+            description: Default::default(),
             details: "Details".into(),
             image_path: image_path.into(),
             info_url: "".into(),

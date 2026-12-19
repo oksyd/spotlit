@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { ProgressIndicator, ScrollView } from "std-widgets.slint";
 import { Heading, ModalHeaderButton, Rule, SettingsNavButton } from "../foundation.slint";
 import { HistoryLimitChange, SettingsPage } from "../models.slint";
 import { SpotlitTheme } from "../theme.slint";
@@ -67,6 +67,7 @@ export component SettingsModal inherits FocusScope {
   focus-on-tab-navigation: false;
   capture-key-pressed(event) => {
     if event.text == Key.Escape {
+      if event.repeat { return accept; }
       if root.pending-clean-cache || root.history-change.count > 0 {
         root.clear-cache-confirmation();
       } else if !root.modal-busy {
@@ -129,18 +130,7 @@ export component SettingsModal inherits FocusScope {
             dark-theme: root.dark-theme;
             size: 20;
             height: root.header-height;
-          }
-
-          Text {
-            text: root.feedback-text;
             horizontal-stretch: 1;
-            height: root.header-height;
-            color: SpotlitTheme.text_feedback(root.dark-theme);
-            font-size: 12px;
-            font-weight: 600;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-            overflow: elide;
           }
 
           ModalHeaderButton {
@@ -182,6 +172,35 @@ export component SettingsModal inherits FocusScope {
               clicked => {
                 root.clear-cache-confirmation();
                 root.active-settings-page = page;
+              }
+            }
+
+            Rectangle {
+              vertical-stretch: 1;
+              if root.feedback-text != "": VerticalLayout {
+                x: 10px;
+                width: root.sidebar-width - 20px;
+                height: parent.height;
+                alignment: end;
+                spacing: 8px;
+                padding-bottom: 6px;
+                if root.modal-busy || root.external-action-pending: ProgressIndicator {
+                  height: 3px;
+                  indeterminate: true;
+                  accessible-label: root.feedback-text;
+                }
+                Text {
+                  accessible-id: "settings-feedback";
+                  accessible-role: text;
+                  text: root.feedback-text;
+                  color: SpotlitTheme.text_secondary(root.dark-theme);
+                  font-size: 12px;
+                  height: min(self.preferred-height, root.content-height - 200px);
+                  wrap: word-wrap;
+                  vertical-alignment: top;
+                  overflow: elide;
+                  Tooltip { text: @markdown("\{root.feedback-text}"); }
+                }
               }
             }
           }

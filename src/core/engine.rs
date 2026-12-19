@@ -395,7 +395,7 @@ impl SpotlitCore {
                 .spotlight
                 .content_id
                 .as_deref()
-                .and_then(super::lock_screen_info::bing_identity)
+                .and_then(super::bing_identity)
                 && let Some(text) = captions.get(slug)
                 && wallpaper.bing_captions.get(language.code()) != Some(text)
             {
@@ -427,7 +427,7 @@ impl SpotlitCore {
                     .spotlight
                     .content_id
                     .as_deref()
-                    .and_then(super::lock_screen_info::bing_identity)
+                    .and_then(super::bing_identity)
                     .is_some()
             {
                 super::lock_screen_info::write_info(&path, &wallpaper, language)?;

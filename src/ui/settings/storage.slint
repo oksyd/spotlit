@@ -1,23 +1,24 @@
 import { ProgressIndicator } from "std-widgets.slint";
-import { Button, FolderActionButton, SettingRow, SettingsHint, SettingsSection } from "../foundation.slint";
+import { Button, FolderActionButton, RemovalConfirmation, SettingRow, SettingsHint, SettingsSection } from "../foundation.slint";
 import { ArchiveStatus, HistoryLimitChange } from "../models.slint";
-import { ChoiceField, ChoiceSegments } from "controls.slint";
+import { I18n } from "../i18n.slint";
+import { ChoiceField, ChoiceSegments, SettingsPageLayout } from "controls.slint";
 
-export component StoragePage inherits VerticalLayout {
-  in property <length> page-width: 460px;
-  in property <bool> dark-theme: false;
-  in property <bool> controls-enabled: true;
+export component StoragePage inherits SettingsPageLayout {
   in-out property <bool> pending-clean-cache: false;
   in property <bool> clean-cache-pending: false;
   in property <bool> external-action-pending: false;
   in property <string> external-action-key: "";
   in property <int> bing-history-days: 7;
   in property <ArchiveStatus> archive-status;
+  in property <bool> archive-active;
   in property <string> bing-quality: "auto";
   in property <int> history-limit: 250;
   in property <bool> folder-actions-enabled: true;
   in property <int> cleanup-count;
   in property <bool> daily;
+  private property <string> cleanup-hint: root.daily ? @tr("Keeps the daily wallpaper and favorites.")
+    : @tr("Keeps the latest wallpaper and favorites.");
   private property <[int]> limits: [100, 250, 500, 0];
   private property <length> cache-action-width: 194px;
   callback clear-cache-confirmation-requested();
@@ -32,26 +33,21 @@ export component StoragePage inherits VerticalLayout {
   callback open-favorites-folder-requested();
   callback open-logs-folder-requested();
 
-  width: root.page-width;
-  spacing: 16px;
-
   archive := SettingsSection {
     width: root.page-width;
     title: @tr("Bing wallpapers");
     context: @tr("US edition");
     dark-theme: root.dark-theme;
     private property <string> phase: root.archive-status.phase;
-    private property <bool> active-job: phase == "checking" || phase == "running" || phase == "stopping";
 
     SettingRow {
       label: @tr("Download quality");
       dark-theme: root.dark-theme;
 
       ChoiceField {
-        width: 298px;
         accessible-id: "bing-quality";
         accessible-label: @tr("Bing download quality");
-        enabled: root.controls-enabled && !archive.active-job;
+        enabled: root.controls-enabled && !root.archive-active;
         model: [@tr("Match display"), "1080p", "UHD 4K"];
         current-index: root.bing-quality == "uhd" ? 2 : root.bing-quality == "full_hd" ? 1 : 0;
         selected => {
@@ -64,11 +60,10 @@ export component StoragePage inherits VerticalLayout {
       label: @tr("Look back");
       dark-theme: root.dark-theme;
       ChoiceField {
-        width: 298px;
         accessible-label: @tr("Look back");
         model: [@tr("{} days", 7), @tr("{} days", 30), @tr("{} days", 100)];
         current-index: root.bing-history-days == 100 ? 2 : root.bing-history-days == 30 ? 1 : 0;
-        enabled: root.controls-enabled && !archive.active-job;
+        enabled: root.controls-enabled && !root.archive-active;
         selected => { root.clear-cache-confirmation-requested(); root.bing-history-days-selected(self.current-index == 2 ? 100 : self.current-index == 1 ? 30 : 7); }
       }
     }
@@ -92,17 +87,17 @@ export component StoragePage inherits VerticalLayout {
         }
       }
     }
-    if archive.phase == "running" || archive.phase == "stopping": ProgressIndicator {
+    if root.archive-active: ProgressIndicator {
+      height: 4px;
+      indeterminate: archive.phase == "checking";
       progress: root.archive-status.processed / max(1, root.archive-status.total);
       accessible-label: @tr("Download progress");
     }
-    if archive.phase == "done" || archive.phase == "stopped" || archive.phase == "running" || archive.phase == "stopping" || archive.phase == "error": SettingsHint {
+    if archive.phase == "running" || archive.phase == "stopping" || I18n.archive-result(root.archive-status) != "": SettingsHint {
       dark-theme: root.dark-theme;
-      text: archive.phase == "error" ? @tr("Could not read the archive. Try again.")
-        : archive.phase == "running" || archive.phase == "stopping" ? @tr("Processed {} of {}", root.archive-status.processed, root.archive-status.total)
-        : root.archive-status.total == 0 ? @tr("No wallpapers to download.")
-        : archive.phase == "stopped" ? @tr("Stopped. Added: {}. Failed: {}.", root.archive-status.added, root.archive-status.failed)
-        : @tr("Added: {}. Failed: {}.", root.archive-status.added, root.archive-status.failed);
+      text: archive.phase == "running" || archive.phase == "stopping"
+        ? @tr("Processed {} of {}", root.archive-status.processed, root.archive-status.total)
+        : I18n.archive-result(root.archive-status);
     }
     if root.archive-status.unavailable > 0: SettingsHint {
       dark-theme: root.dark-theme;
@@ -124,13 +119,12 @@ export component StoragePage inherits VerticalLayout {
       dark-theme: root.dark-theme;
 
       ChoiceSegments {
-        width: 298px;
         last-option-width: 96px;
         option-id-prefix: "limit-";
         label: @tr("Saved Wallpaper Limit");
         options: ["100", "250", "500", @tr("Unlimited")];
         current-index: root.history-limit == 100 ? 0 : root.history-limit == 250 ? 1 : root.history-limit == 500 ? 2 : root.history-limit == 0 ? 3 : -1;
-        enabled: root.controls-enabled;
+        enabled: root.controls-enabled && !root.archive-active;
         dark-theme: root.dark-theme;
         chosen(index) => {
           root.clear-cache-confirmation-requested();
@@ -141,72 +135,49 @@ export component StoragePage inherits VerticalLayout {
       }
     }
 
-    if root.history-change.count > 0: VerticalLayout {
-      spacing: 6px;
-      SettingsHint {
-        text: @tr("Keep only the latest {} history wallpapers?", root.history-change.limit);
-        dark-theme: root.dark-theme;
-      }
-      HorizontalLayout {
-        spacing: 8px;
-        alignment: end;
-        Button {
-          width: 96px;
-          accessible-id: "limit-cancel";
-          text: @tr("Cancel");
-          dark-theme: root.dark-theme;
-          clicked => { root.clear-cache-confirmation-requested(); }
-        }
-        Button {
-          width: root.cache-action-width;
-          accessible-id: "limit-confirm";
-          text: @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.history-change.count);
-          danger: true;
-          dark-theme: root.dark-theme;
-          clicked => { root.history-limit-selected(root.history-change.limit, root.history-change.count); }
-        }
+    if root.history-change.count > 0: RemovalConfirmation {
+      padding-left: 8px;
+      id-prefix: "limit";
+      question: @tr("Keep only the latest {} history wallpapers?", root.history-change.limit);
+      confirm-label: @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.history-change.count);
+      enabled: root.controls-enabled;
+      dark-theme: root.dark-theme;
+      cancelled => { root.clear-cache-confirmation-requested(); }
+      confirmed => { root.history-limit-selected(root.history-change.limit, root.history-change.count); }
+    }
+
+    if root.pending-clean-cache: RemovalConfirmation {
+      padding-left: 8px;
+      id-prefix: "history";
+      question: @tr("Clear wallpaper history?");
+      subject: root.cleanup-hint;
+      confirm-label: @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.cleanup-count);
+      cancel-width: root.cache-action-width;
+      enabled: root.controls-enabled && root.cleanup-count > 0 && !root.archive-active;
+      dark-theme: root.dark-theme;
+      cancelled => { root.clear-cache-confirmation-requested(); }
+      confirmed => {
+        root.clear-cache-confirmation-requested();
+        root.clean-cache-requested();
       }
     }
 
-    if root.history-change.count == 0: SettingRow {
+    if root.history-change.count == 0 && !root.pending-clean-cache: SettingRow {
       label: @tr("Cleanup");
       dark-theme: root.dark-theme;
-
-      if root.pending-clean-cache: Button {
-        width: 96px;
-        text: @tr("Cancel");
-        dark-theme: root.dark-theme;
-        clicked => { root.clear-cache-confirmation-requested(); }
-      }
       Button {
         accessible-id: "history-clear";
-        text: root.clean-cache-pending ? @tr("Clearing")
-          : root.pending-clean-cache ? @tr("Remove {n} wallpaper" | "Remove {n} wallpapers" % root.cleanup-count)
-          : @tr("Clear wallpaper history");
-        assistive-label: self.text;
-        enabled: root.controls-enabled && root.cleanup-count > 0 && !archive.active-job;
+        text: root.clean-cache-pending ? @tr("Clearing") : @tr("Clear wallpaper history");
+        enabled: root.controls-enabled && root.cleanup-count > 0 && !root.archive-active;
         busy: root.clean-cache-pending;
-        cancel-enabled: root.pending-clean-cache;
-        danger: root.pending-clean-cache || root.clean-cache-pending;
         dark-theme: root.dark-theme;
         width: root.cache-action-width;
-        cancelled => { root.clear-cache-confirmation-requested(); }
-        clicked => {
-          if root.pending-clean-cache {
-            root.clear-cache-confirmation-requested();
-            root.clean-cache-requested();
-          } else {
-            root.clear-cache-confirmation-requested();
-            root.pending-clean-cache = true;
-          }
-        }
+        clicked => { root.pending-clean-cache = true; }
       }
     }
-    if root.history-change.count == 0: SettingsHint {
-      text: archive.active-job ? @tr("Cleanup is available after the download finishes.")
-        : root.cleanup-count == 0 ? @tr("No history to clear.")
-        : root.daily ? @tr("Keeps the daily wallpaper and favorites.")
-        : @tr("Keeps the latest wallpaper and favorites.");
+    if root.history-change.count == 0 && !root.pending-clean-cache: SettingsHint {
+      text: root.archive-active ? @tr("Cleanup is available after the download finishes.")
+        : root.cleanup-count == 0 ? @tr("No history to clear.") : root.cleanup-hint;
       dark-theme: root.dark-theme;
     }
   }

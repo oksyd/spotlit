@@ -16,10 +16,13 @@ export enum UpdateStatus {
 export struct PreviewContent {
   title: string,
   caption: string,
+  credit: string,
+  description: string,
   details: string,
   path: string,
   image: image,
   ready: bool,
+  failed: bool,
   loading-text: string,
   favorite: bool,
 }
@@ -31,6 +34,8 @@ export struct WallpaperItem {
   search_text: string,
   details: string,
   caption: string,
+  credit: string,
+  description: string,
   image_path: string,
   info_url: string,
   preview_path: string,

@@ -112,13 +112,8 @@ struct ReadyThumbnail {
 }
 
 struct ReadyCurrentPreview {
-    id: String,
-    source_path: String,
-    preview_path: String,
     image: DecodedPreviewImage,
     thumbnail: Option<DecodedPreviewImage>,
-    cache_display: bool,
-    list_thumbnail_path: Option<String>,
 }
 
 struct ThumbnailWork {
@@ -427,7 +422,7 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
     }
 
     if has_snapshot && window_accepts_image_work(app) {
-        request_snapshot_images(app, current_preview_request_from_ui(app));
+        request_snapshot_images(app);
         request_list_thumbnails(app);
     }
 
@@ -785,14 +780,30 @@ pub(crate) fn request_visible_images(app: &MainWindow) {
         return;
     }
 
-    request_snapshot_images(app, current_preview_request_from_ui(app));
+    request_snapshot_images(app);
     request_list_thumbnails(app);
 }
 
-fn request_snapshot_images(app: &MainWindow, current_preview: Option<ImageLoadRequest>) {
-    if let Some(request) = current_preview
+fn request_snapshot_images(app: &MainWindow) {
+    if !app.get_current_preview_failed()
+        && let Some(request) = current_preview_request_from_ui(app)
         && app.get_current_preview_path().as_str() != request.path_text
     {
+        spawn_current_preview_loader(app.as_weak(), request);
+    }
+    if app.get_has_selection()
+        && app.get_selected_preview_path().is_empty()
+        && !app.get_selected_preview_failed()
+    {
+        app.invoke_preview_load_requested();
+    }
+}
+
+pub(crate) fn retry_current_preview(app: &MainWindow) {
+    if app.get_current_preview_failed()
+        && let Some(request) = current_preview_request_from_ui(app)
+    {
+        app.set_current_preview_failed(false);
         spawn_current_preview_loader(app.as_weak(), request);
     }
 }
@@ -961,36 +972,28 @@ fn run_current_preview_loader(state: Arc<CurrentPreviewLoaderState>) {
         }
 
         let started_at = Instant::now();
-        let Some(image) = decode_display_image(&load.request.path) else {
+        let ready = decode_display_image(&load.request.path).map(|image| {
+            let thumbnail = image.thumbnail_copy();
+            diagnostics::record(Metric::CurrentPreview, started_at.elapsed());
+            ReadyCurrentPreview { image, thumbnail }
+        });
+        if ready.is_none() {
             tracing::warn!(
                 id = %load.request.id,
                 path = %load.request.path.display(),
                 "failed to decode current preview"
             );
-            clear_current_preview_request(&state, &load.key);
-            continue;
-        };
-        let thumbnail = image.thumbnail_copy();
-        diagnostics::record(Metric::CurrentPreview, started_at.elapsed());
+        }
         if state.generation.load(Ordering::Acquire) != load.generation {
             clear_current_preview_request(&state, &load.key);
             continue;
         }
-        let list_thumbnail_path = load.request.path_text.clone();
         post_current_preview(
             Arc::clone(&state),
             load.ui,
             load.generation,
             load.key,
-            ReadyCurrentPreview {
-                id: load.request.id,
-                source_path: load.request.path_text.clone(),
-                preview_path: load.request.path_text,
-                image,
-                thumbnail,
-                cache_display: true,
-                list_thumbnail_path: Some(list_thumbnail_path),
-            },
+            ready,
             IMAGE_RESULT_RETRIES,
         );
     }
@@ -1001,7 +1004,7 @@ fn post_current_preview(
     ui: Weak<MainWindow>,
     generation: u64,
     key: CurrentPreviewRequestKey,
-    ready: ReadyCurrentPreview,
+    ready: Option<ReadyCurrentPreview>,
     retries: u8,
 ) {
     if let Err(error) = slint::invoke_from_event_loop(move || {
@@ -1029,59 +1032,59 @@ fn post_current_preview(
             return;
         }
 
-        let ReadyCurrentPreview {
-            id,
-            source_path,
-            preview_path,
-            image,
-            thumbnail,
-            cache_display,
-            list_thumbnail_path,
-        } = ready;
-
-        if !app.get_has_current()
-            || app.get_current_id().as_str() != id
-            || app.get_current_preview_source_path().as_str() != source_path
-        {
-            clear_current_preview_request(&loader_state, &key);
-            return;
-        }
-
-        let image = image.into_slint_image();
-        if cache_display {
-            image_cache::remember_display_preview(&id, &preview_path, &image);
-        }
-        crate::bridge::apply_current_preview(&app, image.clone(), preview_path.into());
-
-        if let (Some(thumbnail), Some(list_thumbnail_path)) = (thumbnail, list_thumbnail_path) {
-            let thumbnail = thumbnail.into_slint_image();
-            let (thumbnail, evicted) =
-                image_cache::remember_list_thumbnail(&list_thumbnail_path, thumbnail);
-            apply_ready_thumbnail(
-                &app,
-                ReadyThumbnail {
-                    id: id.clone(),
-                    preview_path: list_thumbnail_path,
-                    row: None,
-                    image: thumbnail,
-                },
-            );
-            release_evicted_thumbnails(&app, &evicted);
-        }
-
-        let selected = app.get_selected_wallpaper();
-        if app.get_has_selection()
-            && selected.id.as_str() == id
-            && selected_matches_preview_source(&selected, &source_path)
-        {
-            crate::bridge::apply_selected_preview(&app, image, source_path.into());
-        }
-
-        diagnostics::apply_to_ui(&app);
         clear_current_preview_request(&loader_state, &key);
+        apply_current_preview_result(&app, key, ready);
     }) {
         tracing::warn!(%error, "failed to queue current preview on UI event loop");
     }
+}
+
+fn apply_current_preview_result(
+    app: &MainWindow,
+    key: CurrentPreviewRequestKey,
+    ready: Option<ReadyCurrentPreview>,
+) {
+    if !app.get_has_current()
+        || app.get_current_id().as_str() != key.id
+        || app.get_current_preview_source_path().as_str() != key.path_text
+    {
+        return;
+    }
+    let selected = app.get_selected_wallpaper();
+    let also_selected = app.get_has_selection()
+        && selected.id.as_str() == key.id
+        && crate::bridge::display_preview_source_path(&selected).as_str() == key.path_text;
+    let Some(ReadyCurrentPreview { image, thumbnail }) = ready else {
+        app.set_current_preview_failed(true);
+        if also_selected {
+            app.set_selected_preview_failed(true);
+        }
+        return;
+    };
+
+    let image = image.into_slint_image();
+    image_cache::remember_display_preview(&key.id, &key.path_text, &image);
+    crate::bridge::apply_current_preview(app, image.clone(), key.path_text.as_str().into());
+    if also_selected {
+        crate::bridge::apply_selected_preview(app, image, key.path_text.as_str().into());
+    }
+
+    if let Some(thumbnail) = thumbnail {
+        let (thumbnail, evicted) =
+            image_cache::remember_list_thumbnail(&key.path_text, thumbnail.into_slint_image());
+        apply_ready_thumbnail(
+            app,
+            ReadyThumbnail {
+                id: key.id,
+                preview_path: key.path_text,
+                row: None,
+                image: thumbnail,
+            },
+        );
+        release_evicted_thumbnails(app, &evicted);
+    }
+
+    diagnostics::apply_to_ui(app);
 }
 
 fn clear_current_preview_request(
@@ -1258,16 +1261,11 @@ fn update_current_thumbnail_placeholder(
         return;
     }
 
-    if app.get_current_preview_ready()
-        && app.get_current_preview_path().as_str() == app.get_current_preview_source_path().as_str()
+    if !app.get_current_preview_ready()
+        && app.get_current_preview_source_path().as_str() == thumbnail.preview_path
     {
-        return;
-    }
-
-    let display_request = current_preview_request_from_ui(app);
-    crate::bridge::apply_current_preview(app, image.clone(), thumbnail.preview_path.into());
-    if let Some(request) = display_request {
-        spawn_current_preview_loader(app.as_weak(), request);
+        crate::bridge::apply_current_thumbnail(app, image.clone());
+        request_snapshot_images(app);
     }
 }
 
@@ -1292,10 +1290,6 @@ fn update_item_thumbnail(
 fn image_has_pixels(image: &slint::Image) -> bool {
     let size = image.size();
     size.width > 0 && size.height > 0
-}
-
-fn selected_matches_preview_source(item: &WallpaperItem, path: &str) -> bool {
-    item.preview_path.as_str() == path || item.image_path.as_str() == path
 }
 
 #[cfg(test)]
@@ -1547,6 +1541,35 @@ mod tests {
     }
 
     #[test]
+    fn preview_failure_respects_the_source_and_keeps_the_thumbnail_retryable() {
+        let _runtime = slint_snapshot::SnapshotRuntime::builder().build().unwrap();
+        let app = crate::MainWindow::new().unwrap();
+        app.set_has_current(true);
+        app.set_current_id("current".into());
+        app.set_current_preview_source_path("preview.jpg".into());
+        app.set_has_selection(true);
+        app.set_selected_wallpaper(wallpaper_item("other"));
+        crate::bridge::apply_current_thumbnail(&app, test_image());
+        assert!(app.get_current_preview_ready());
+        assert!(app.get_current_preview_path().is_empty());
+
+        for (id, path) in [("old", "preview.jpg"), ("current", "old.jpg")] {
+            super::apply_current_preview_result(&app, current_preview_request_key(id, path), None);
+            assert!(!app.get_current_preview_failed());
+        }
+        let key = current_preview_request_key("current", "preview.jpg");
+        super::apply_current_preview_result(&app, key, None);
+        assert!(app.get_current_preview_failed());
+        assert!(!app.get_selected_preview_failed());
+        assert!(app.get_current_preview_ready());
+        let request = super::current_preview_request_from_ui(&app).unwrap();
+        assert_eq!(request.path_text, "preview.jpg");
+        crate::bridge::apply_current_preview(&app, test_image(), request.path_text.into());
+        assert!(!app.get_current_preview_failed());
+        assert_eq!(app.get_current_preview_path(), "preview.jpg");
+    }
+
+    #[test]
     fn canceling_current_preview_loader_allows_same_request_again() {
         let loader = test_current_preview_loader();
         let key = current_preview_request_key("id", "preview.jpg");
@@ -1602,6 +1625,8 @@ mod tests {
             search_text: Default::default(),
             details: "Details".into(),
             caption: "".into(),
+            credit: Default::default(),
+            description: Default::default(),
             image_path: "image.jpg".into(),
             info_url: "".into(),
             preview_path: preview_path.into(),

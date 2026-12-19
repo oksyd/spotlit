@@ -474,6 +474,15 @@ msgstr "尚未检查"
 msgid "Loading preview"
 msgstr "正在加载预览"
 
+msgid "Could not load preview."
+msgstr "无法加载预览。"
+
+msgid "Only the thumbnail is available."
+msgstr "预览加载失败，当前仅显示缩略图。"
+
+msgid "Retry"
+msgstr "重试"
+
 msgid "Preview pending"
 msgstr "等待生成预览"
 
@@ -537,23 +546,20 @@ msgstr "导出"
 msgid "Removing"
 msgstr "正在移除"
 
-msgid "Confirm Remove"
-msgstr "确认移除"
-
 msgid "Remove"
 msgstr "移除"
 
 msgid "Removing Wallpaper"
 msgstr "正在移除壁纸"
 
-msgid "Confirm Remove Wallpaper"
-msgstr "确认移除壁纸"
-
 msgid "Remove Wallpaper"
 msgstr "移除壁纸"
 
-msgid "Activate again to remove this wallpaper. Press Escape to cancel."
-msgstr "再次操作以移除此壁纸，按 Escape 取消。"
+msgid "Remove this wallpaper?"
+msgstr "移除这张壁纸？"
+
+msgid "Remove this wallpaper and its favorite copy?"
+msgstr "移除这张壁纸及其收藏副本？"
 
 msgid "Waiting for wallpaper"
 msgstr "正在等待壁纸"
@@ -838,8 +844,8 @@ msgstr "正在清理缓存"
 msgid "Confirm Clear Cache"
 msgstr "确认清理缓存"
 
-msgid "Activate again to clear cached wallpapers. Press Escape to cancel."
-msgstr "再次操作以清理缓存壁纸，按 Escape 取消。"
+msgid "Clear wallpaper history?"
+msgstr "清理历史壁纸？"
 
 msgid "Settings operation in progress."
 msgstr "设置操作正在进行。"
@@ -981,6 +987,12 @@ msgstr "美国版"
 
 msgid "Download ({})"
 msgstr "下载（{} 张）"
+
+msgid "Checking"
+msgstr "检查中"
+
+msgid "Stopping"
+msgstr "正在停止"
 
 msgid "Checking archive"
 msgstr "正在检查归档"

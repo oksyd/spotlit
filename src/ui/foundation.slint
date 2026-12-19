@@ -100,21 +100,17 @@ export component FocusRing inherits Rectangle {
 }
 
 export component ActionFocus inherits FocusScope {
-  in property <bool> cancel-enabled: false;
   callback activated();
-  callback cancelled();
 
   width: 0px;
   focus-on-click: false;
 
   key-pressed(event) => {
+    if event.repeat || event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift {
+      return reject;
+    }
     if root.enabled && (event.text == " " || event.text == "\n" || event.text == Key.Return) {
       root.activated();
-      return accept;
-    }
-
-    if root.enabled && root.cancel-enabled && event.text == Key.Escape {
-      root.cancelled();
       return accept;
     }
 
@@ -123,6 +119,7 @@ export component ActionFocus inherits FocusScope {
 }
 
 export component Button inherits Rectangle {
+  forward-focus: key-focus;
   in property <image> icon;
   in property <string> text;
   in property <string> assistive-label: root.text;
@@ -135,10 +132,8 @@ export component Button inherits Rectangle {
   in property <bool> enabled: true;
   in property <bool> busy: false;
   in property <bool> clickable-while-busy: false;
-  in property <bool> cancel-enabled: false;
   in property <length> text-padding: 8px;
   callback clicked();
-  callback cancelled();
 
   private property <bool> action-enabled: root.enabled && (!root.busy || root.clickable-while-busy);
 
@@ -231,12 +226,8 @@ export component Button inherits Rectangle {
     width: root.width;
     height: root.height;
     enabled: root.action-enabled;
-    cancel-enabled: root.cancel-enabled && root.action-enabled;
     activated => {
       root.clicked();
-    }
-    cancelled => {
-      root.cancelled();
     }
   }
 
@@ -247,6 +238,60 @@ export component Button inherits Rectangle {
     height: root.height - 2px;
     radius: 5px;
     dark-theme: root.dark-theme;
+  }
+}
+
+export component RemovalConfirmation inherits VerticalLayout {
+  in property <string> id-prefix;
+  in property <string> question;
+  in property <string> subject;
+  in property <string> confirm-label;
+  in property <length> cancel-width: 194px;
+  in property <bool> dark-theme;
+  in property <bool> enabled: true;
+  callback cancelled();
+  callback confirmed();
+
+  spacing: 6px;
+  accessible-role: groupbox;
+  accessible-label: root.question;
+  accessible-description: root.subject;
+  init => { cancel.focus(); }
+
+  Heading {
+    text: root.question;
+    size: 14;
+    height: 22px;
+    dark-theme: root.dark-theme;
+  }
+  if root.subject != "": BodyText {
+    text: root.subject;
+    height: 20px;
+    dark-theme: root.dark-theme;
+    Tooltip { text: @markdown("\{root.subject}"); }
+  }
+  HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    height: 34px;
+    // Cancel takes the old action's place, so a second click cannot confirm.
+    Button {
+      accessible-id: root.id-prefix + "-confirm";
+      width: min(216px, root.width - root.cancel-width - 8px);
+      text: root.confirm-label;
+      assistive-description: root.question + " " + root.subject;
+      enabled: root.enabled;
+      danger: true;
+      dark-theme: root.dark-theme;
+      clicked => { root.confirmed(); }
+    }
+    cancel := Button {
+      accessible-id: root.id-prefix + "-cancel";
+      width: root.cancel-width;
+      text: @tr("Cancel");
+      dark-theme: root.dark-theme;
+      clicked => { root.cancelled(); }
+    }
   }
 }
 

@@ -57,6 +57,18 @@ export component MainWindow inherits Window {
   in-out property <string> caption-language: "original";
   in-out property <int> bing-history-days: 7;
   in-out property <ArchiveStatus> archive-status;
+  private property <bool> archive-active: root.archive-status.phase == "checking"
+    || root.archive-status.phase == "running" || root.archive-status.phase == "stopping";
+  private property <bool> show-archive-result;
+  private property <string> archive-feedback: root.show-archive-result ? I18n.archive-result(root.archive-status) : "";
+  changed archive-active => {
+    root.show-archive-result = !root.archive-active && I18n.archive-result(root.archive-status) != "";
+  }
+  Timer {
+    interval: 4s;
+    running: root.show-archive-result;
+    triggered => { root.show-archive-result = false; }
+  }
   in-out property <string> bing-quality: "auto";
   in-out property <WallpaperPolicy> wallpaper-source: WallpaperPolicy.desktop;
   in-out property <int> sync-interval: 30;
@@ -87,9 +99,12 @@ export component MainWindow inherits Window {
   in-out property <image> current-preview;
   in-out property <string> current-preview-path: "";
   in-out property <bool> current-preview-ready: false;
+  in-out property <bool> current-preview-failed;
   in-out property <image> selected-preview;
   in-out property <string> selected-preview-path: "";
   in-out property <bool> selected-preview-ready: false;
+  in-out property <bool> selected-preview-failed;
+  callback preview-load-requested();
   in-out property <bool> diagnostics-enabled: false;
   in-out property <bool> show-diagnostics: false;
   in-out property <string> diagnostics-startup: "-";
@@ -100,6 +115,8 @@ export component MainWindow inherits Window {
   in-out property <string> current-id: "";
   in-out property <string> current-title: "";
   in-out property <string> current-caption: "";
+  in-out property <string> current-credit;
+  in-out property <string> current-description;
   in-out property <string> current-details: "";
   in-out property <string> current-image-path: "";
   in-out property <string> current-info-url: "";
@@ -164,6 +181,7 @@ export component MainWindow inherits Window {
   private property <bool> active-last-applied: root.has-active-wallpaper && root.last-applied-id != "" && root.last-applied-id == root.active-wallpaper-id;
   private property <bool> settings-openable: !root.show-settings && (root.settings-operation-pending || root.settings-owned-external-action-pending || !root.user-command-pending);
   private property <string> preview-status: root.summary-action-feedback-text != "" ? root.summary-action-feedback-text
+    : root.archive-feedback != "" ? root.archive-feedback
     : root.favorites-only-enabled && root.has-selection && !root.selected-wallpaper.favorite ? @tr("NOT IN FAVORITES")
     : root.active-last-applied
       ? @tr("Last applied to lock screen: {}", root.last-applied-time) : "";
@@ -171,6 +189,9 @@ export component MainWindow inherits Window {
   private property <length> window-padding: 14px;
   private property <length> workspace-height: root.height - root.window-padding * 2;
   private property <length> panel-gap: 14px;
+  // Reserve room for the search field and two full rows before stacking the panes.
+  private property <length> minimum-grid-height: 280px;
+  private property <bool> library-below: root.height >= 800px && root.width <= root.height * 1.15;
   private property <length> library-default-width: 342px;
   private property <length> library-min-width: 302px;
   private property <length> library-max-width: max(root.library-min-width, min(520px, root.width - root.window-padding * 2 - root.panel-gap - preview.minimum-pane-width));
@@ -414,20 +435,21 @@ export component MainWindow inherits Window {
   }
 
   function request-active-wallpaper-removal() {
-    if !root.can-manage-wallpaper {
+    if !root.can-manage-wallpaper || root.pending-remove-active {
       return;
     }
 
-    if root.pending-remove-active {
-      root.removing-wallpaper-id = root.active-wallpaper-id;
-      root.wallpaper-remove-requested(root.active-wallpaper-id);
-      root.dismiss-preview-actions();
-      root.action-status-requested(@tr("Removing wallpaper"));
-      root.focus-main-workspace();
-    } else {
-      root.show-current-details = true;
-      root.pending-remove-id = root.active-wallpaper-id;
-    }
+    root.show-current-details = true;
+    root.pending-remove-id = root.active-wallpaper-id;
+  }
+
+  function confirm-wallpaper-removal() {
+    if !root.can-manage-wallpaper || !root.pending-remove-active { return; }
+    root.removing-wallpaper-id = root.pending-remove-id;
+    root.dismiss-preview-actions();
+    root.action-status-requested(@tr("Removing wallpaper"));
+    root.focus-main-workspace();
+    root.wallpaper-remove-requested(root.removing-wallpaper-id);
   }
 
   private property <bool> close-after-proxy-save;
@@ -488,6 +510,7 @@ export component MainWindow inherits Window {
 
     if root.pending-remove-id != "" || root.show-current-details {
       root.dismiss-preview-actions();
+      root.focus-main-workspace();
       return true;
     }
 
@@ -559,32 +582,41 @@ export component MainWindow inherits Window {
       }
 
       capture-key-pressed(event) => {
-        if !root.show-settings && event.modifiers.control && (event.text == "f" || event.text == "F") {
+        if event.modifiers.alt || event.modifiers.meta || event.modifiers.shift { return reject; }
+        if !root.show-settings && !event.repeat && event.modifiers.control && (event.text == "f" || event.text == "F") {
           root.dismiss-preview-actions();
           library.open-search();
           return accept;
         }
-        if !root.show-settings && root.search-open && !root.show-current-details {
-          if event.text == Key.Escape {
+        if event.modifiers.control { return reject; }
+        if event.text == Key.Escape {
+          if event.repeat { return accept; }
+          if !root.show-settings && root.search-open && !root.show-current-details {
             library.close-search();
             return accept;
           }
-          if library.search-focused { return reject; }
-        }
-        if event.text == Key.Escape {
           if root.handle-escape() {
             return accept;
           }
         }
 
         if !root.show-settings {
+          if root.pending-remove-active { return reject; }
+          if root.search-open && library.search-focused {
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+              library.move-search-cursor(event.text == Key.DownArrow ? 1 : -1);
+              return accept;
+            }
+            return reject;
+          }
+
           if root.has-visible-wallpapers && (event.text == Key.DownArrow || event.text == Key.RightArrow) {
-            root.wallpaper-navigation-requested(1);
+            root.wallpaper-navigation-requested(event.text == Key.DownArrow ? library.columns : 1);
             return accept;
           }
 
           if root.has-visible-wallpapers && (event.text == Key.UpArrow || event.text == Key.LeftArrow) {
-            root.wallpaper-navigation-requested(-1);
+            root.wallpaper-navigation-requested(event.text == Key.UpArrow ? -library.columns : -1);
             return accept;
           }
 
@@ -607,6 +639,8 @@ export component MainWindow inherits Window {
             root.wallpaper-navigation-requested(0 - root.edge-navigation-step);
             return accept;
           }
+
+          if event.repeat { return reject; }
 
           if (event.text == "r" || event.text == "R") && root.library-commandable {
             root.request-refresh();
@@ -657,21 +691,29 @@ export component MainWindow inherits Window {
         return reject;
       }
 
-      HorizontalLayout {
+      Rectangle {
         x: root.window-padding;
         y: root.window-padding;
         width: parent.width - root.window-padding * 2;
         height: root.workspace-height;
-        spacing: 0px;
 
         preview := PreviewPane {
+          x: 0px;
+          y: 0px;
+          width: root.library-below ? parent.width : parent.width - root.panel-gap - root.library-panel-width;
+          height: root.library-below
+            ? min(self.width * 9 / 16 + self.summary-space, parent.height - root.panel-gap - root.minimum-grid-height)
+            : parent.height;
           content: {
             title: root.has-selection ? root.selected-wallpaper.title : root.current-title,
             caption: root.has-selection ? root.selected-wallpaper.caption : root.current-caption,
+            credit: root.has-selection ? root.selected-wallpaper.credit : root.current-credit,
+            description: root.has-selection ? root.selected-wallpaper.description : root.current-description,
             details: root.has-selection ? root.selected-wallpaper.details : root.current-details,
             path: root.has-selection ? root.selected-wallpaper.image-path : root.current-image-path,
             image: root.has-selection ? root.selected-preview : root.current-preview,
             ready: root.has-selection ? root.selected-preview-ready : root.current-preview-ready,
+            failed: root.has-selection ? root.selected-preview-failed : root.current-preview-failed,
             loading-text: root.active-preview-source-available ? @tr("Loading preview") : @tr("Preview pending"),
             favorite: root.active-wallpaper-favorite,
           };
@@ -691,13 +733,12 @@ export component MainWindow inherits Window {
           can-favorite: root.active-favorite-commandable;
           favorite-busy: root.active-favorite-pending;
           applying: root.active-sync-pending;
-          removing: root.removing-active-wallpaper;
           confirming-remove: root.pending-remove-active;
           pending-action: root.active-external-action-pending ? root.external-action-key : "";
-          user-command-pending: root.user-command-pending;
           library-commandable: root.library-commandable;
           refresh-pending: root.refresh-pending;
           import-pending: root.import-pending;
+          retry-requested => { root.focus-main-workspace(); root.preview-load-requested(); }
           refresh-requested => { root.request-refresh(); }
           import-requested => { root.request-import(); }
           return-requested => { root.show-current-wallpaper(); }
@@ -707,12 +748,17 @@ export component MainWindow inherits Window {
           info-requested => { root.open-active-wallpaper-info(); }
           reveal-requested => { root.reveal-active-wallpaper(); }
           export-requested => { root.export-active-wallpaper(); }
-          remove-cancelled => { root.dismiss-preview-actions(); }
+          remove-cancelled => { root.dismiss-preview-actions(); root.focus-main-workspace(); }
           remove-requested => { root.request-active-wallpaper-removal(); }
+          remove-confirmed => { root.confirm-wallpaper-removal(); }
         }
 
         LibraryDivider {
+          visible: !root.library-below;
+          x: preview.width;
+          y: 0px;
           width: root.panel-gap;
+          height: parent.height;
           dark-theme: root.dark-theme;
           enabled: !root.show-settings;
           dragged(delta) => { root.custom-library-width = clamp(root.library-panel-width - delta, root.library-min-width, root.library-max-width); }
@@ -720,7 +766,10 @@ export component MainWindow inherits Window {
         }
 
         library := LibraryPane {
-          width: root.library-panel-width;
+          x: root.library-below ? 0px : preview.width + root.panel-gap;
+          y: root.library-below ? preview.height + root.panel-gap : 0px;
+          width: parent.width - self.x;
+          height: parent.height - self.y;
           enabled: !root.show-settings;
           dark-theme: root.dark-theme;
           library-items: root.library-items;
@@ -729,6 +778,8 @@ export component MainWindow inherits Window {
           library-filter-commandable: root.library-filter-commandable;
           settings-openable: root.settings-openable;
           settings-busy: root.settings-operation-pending || root.settings-owned-external-action-pending;
+          archive-status: root.archive-status;
+          archive-active: root.archive-active;
           refresh-pending: root.refresh-pending;
           import-pending: root.import-pending;
           can-favorite: !root.favorite-command-blocked;
@@ -744,6 +795,10 @@ export component MainWindow inherits Window {
           request-refresh => { root.request-refresh(); }
           request-import => { root.request-import(); }
           open-settings => { root.open-settings(); }
+          open-archive => {
+            root.settings-page = SettingsPage.storage;
+            root.open-settings();
+          }
           focus-main-workspace => { root.focus-main-workspace(); }
           select-library-filter(favorites) => { root.select-library-filter(favorites); }
           select-wallpaper(item) => { root.select-wallpaper(item); }
@@ -763,7 +818,8 @@ export component MainWindow inherits Window {
       clean-cache-pending <=> root.clean-cache-pending;
       external-action-pending: root.settings-owned-external-action-pending;
       settings-save-pending: root.settings-save-pending;
-      feedback-text: root.effective-settings-feedback-text;
+      feedback-text: root.effective-settings-feedback-text != "" || root.settings-page == SettingsPage.storage
+        ? root.effective-settings-feedback-text : root.archive-feedback;
       dark-theme: root.dark-theme;
       close-requested => { root.close-settings(); }
 
@@ -803,6 +859,7 @@ export component MainWindow inherits Window {
         external-action-key: root.settings-owned-external-action-pending ? root.external-action-key : "";
         bing-history-days: root.bing-history-days;
         archive-status: root.archive-status;
+        archive-active: root.archive-active;
         bing-quality: root.bing-quality;
         history-limit: root.history-limit;
         daily: root.current-is-daily;

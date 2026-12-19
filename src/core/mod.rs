@@ -27,11 +27,11 @@ pub use engine::SpotlitCore;
 pub use error::{Result, SpotlitError};
 pub use favorite::FavoriteUpdate;
 pub use library::WallpaperLibrary;
-pub(crate) use model::bing_identity;
 pub use model::{
     AppPaths, AppliedWallpaper, DesktopSpotlightCreative, LibraryMaintenanceReport,
     SpotlightMetadata, Wallpaper, WallpaperId,
 };
+pub(crate) use model::{bing_identity, bing_information};
 pub use scheduler::{SchedulerDecision, SchedulerSettings};
 pub use spotlight::{ScanReport, SpotlightScanner};
 pub use sync::SyncReport;

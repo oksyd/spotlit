@@ -279,7 +279,7 @@ fn captions_for_market(
     archive: &BingArchive,
     market: &str,
 ) -> std::collections::BTreeMap<String, String> {
-    use crate::core::lock_screen_info::{bing_identity, bing_information};
+    use crate::core::{bing_identity, bing_information};
     archive
         .images
         .iter()

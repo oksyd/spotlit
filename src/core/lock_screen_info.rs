@@ -5,7 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::{Result, Wallpaper, config::write_json_file};
+use crate::core::{Result, Wallpaper, bing_identity, bing_information, config::write_json_file};
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct LockScreenInfo {
@@ -85,31 +85,6 @@ pub(super) fn write_info(
         return Ok(());
     }
     write_json_file(&path, &info)
-}
-
-pub(crate) use super::model::bing_identity;
-
-pub(crate) fn bing_information(raw: &str) -> (Option<&str>, Option<&str>) {
-    let line = raw.trim();
-    for (open, close) in [('(', ')'), ('（', '）')] {
-        if let Some(body) = line.strip_suffix(close)
-            && let Some((index, _)) = body.rmatch_indices(open).find(|(index, _)| {
-                body[index + open.len_utf8()..]
-                    .trim_start()
-                    .starts_with('©')
-            })
-        {
-            return (
-                Some(body[..index].trim_end()),
-                Some(body[index + open.len_utf8()..].trim()),
-            );
-        }
-    }
-    if line.starts_with('©') {
-        (None, Some(line))
-    } else {
-        ((!line.is_empty()).then_some(line), None)
-    }
 }
 
 fn display_text(value: Option<&str>, max_chars: usize) -> Option<String> {

@@ -1,4 +1,5 @@
-import { ActionSeparator, BodyText, Button, EmptyState, FavoriteButton, Heading, PreviewToolButton, PrimaryActionButton } from "foundation.slint";
+import { ScrollView } from "std-widgets.slint";
+import { ActionSeparator, BodyText, Button, EmptyState, FavoriteButton, Heading, PreviewToolButton, PrimaryActionButton, RemovalConfirmation } from "foundation.slint";
 import { PreviewContent, LockScreenState } from "models.slint";
 import { SpotlitTheme } from "theme.slint";
 
@@ -20,15 +21,14 @@ export component PreviewPane inherits Rectangle {
   in property <bool> can-favorite;
   in property <bool> favorite-busy;
   in property <bool> applying;
-  in property <bool> removing;
   in property <bool> confirming-remove;
   in property <string> pending-action;
-  in property <bool> user-command-pending;
   in property <bool> library-commandable;
   in property <bool> refresh-pending;
   in property <bool> import-pending;
 
   callback refresh-requested();
+  callback retry-requested();
   callback import-requested();
   callback return-requested();
   callback details-toggled();
@@ -39,6 +39,7 @@ export component PreviewPane inherits Rectangle {
   callback export-requested();
   callback remove-cancelled();
   callback remove-requested();
+  callback remove-confirmed();
 
   pure function primary-label() -> string {
     if root.applying { return @tr("Applying"); }
@@ -56,8 +57,12 @@ export component PreviewPane inherits Rectangle {
   private property <length> preview-tool-height: 40px;
   private property <length> caption-space: 44px;
   private property <length> caption-gap: 4px;
+  private property <length> caption-height: root.caption-space - root.caption-gap;
+  private property <string> photo-info: root.content.caption
+    + (root.content.caption != "" && root.content.credit != "" ? "\n" : "")
+    + root.content.credit
+    + (root.content.description != "" ? "\n\n" + root.content.description : "");
   private property <length> status-space: 22px;
-  private property <length> details-height: 130px;
   private property <length> details-action-gap: 8px;
   private property <length> danger-action-width: 132px;
 
@@ -65,29 +70,28 @@ export component PreviewPane inherits Rectangle {
   horizontal-stretch: 1;
   private property <bool> has-image-size: root.content.ready && root.content.image.width > 0 && root.content.image.height > 0;
   private property <float> ratio: self.has-image-size ? root.content.image.width / root.content.image.height : 1;
-  // Reserve two caption lines and one status line so feedback never moves the photo or the button.
-  private property <length> caption-budget: root.content.caption == "" ? 0px : root.caption-space;
-  private property <length> wide-photo-budget: self.height - root.panel-spacing - root.status-space
-    - (root.has-wallpaper ? root.preview-tool-height + self.caption-budget : 0px);
-  private property <bool> stacked: min(self.width, self.has-image-size ? self.wide-photo-budget * self.ratio : self.width) < 640px;
-  private property <length> photo-budget: self.wide-photo-budget - (self.stacked && root.has-wallpaper ? 40px : 0px);
+  // Only the image fits its aspect ratio. The controls stay put across selections and loads.
+  private property <bool> stacked: self.width < 640px;
+  private property <length> photo-budget: self.height - (root.has-wallpaper
+    ? root.summary-space + (self.stacked ? root.preview-tool-height : 0px)
+    : root.panel-spacing + root.status-space);
   private property <length> fitted-height: self.has-image-size ? min(self.photo-budget, self.width / self.ratio) : self.photo-budget;
   private property <length> fitted-width: self.has-image-size ? min(self.width, self.photo-budget * self.ratio) : self.width;
 
   Rectangle {
-    x: (parent.width - self.width) / 2;
+    x: 0px;
     y: 0px;
-    width: max(root.minimum-pane-width, root.fitted-width);
+    width: parent.width;
     height: parent.height;
 
     Rectangle {
       y: 0px;
       width: parent.width;
-      height: root.fitted-height;
+      height: root.photo-budget;
 
       Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 0px;
+        y: (parent.height - self.height) / 2;
         width: root.fitted-width;
         height: root.fitted-height;
         border-radius: 7px;
@@ -105,11 +109,11 @@ export component PreviewPane inherits Rectangle {
           accessible-role: AccessibleRole.image;
           accessible-id: "preview-image";
           accessible-label: root.has-selection ? @tr("Selected Wallpaper Preview") : @tr("Current Wallpaper Preview");
-          accessible-description: root.content.caption;
+          accessible-description: root.photo-info;
         }
       }
 
-      if root.has-wallpaper && !root.content.ready: Rectangle {
+      if root.has-wallpaper && !root.content.ready && !root.content.failed: Rectangle {
         width: parent.width;
         height: parent.height;
         background: SpotlitTheme.clear();
@@ -123,6 +127,37 @@ export component PreviewPane inherits Rectangle {
           text: root.content.loading-text;
           dark-theme: root.dark-theme;
           horizontal-alignment: center;
+        }
+      }
+
+      if root.has-wallpaper && root.content.failed && !root.details-open: Rectangle {
+        y: root.content.ready && root.fitted-height > self.height + 24px
+          ? (parent.height + root.fitted-height) / 2 - self.height - 12px
+          : (parent.height - self.height) / 2;
+        width: min(388px, parent.width - 24px);
+        height: 48px;
+        border-radius: 6px;
+        background: root.content.ready ? SpotlitTheme.surface(root.dark-theme) : SpotlitTheme.clear();
+        HorizontalLayout {
+          padding: 8px;
+          padding-left: 14px;
+          spacing: 8px;
+          BodyText {
+            accessible-id: "preview-error";
+            accessible-role: text;
+            text: root.content.ready ? @tr("Only the thumbnail is available.") : @tr("Could not load preview.");
+            dark-theme: root.dark-theme;
+            wrap: word-wrap;
+          }
+          Button {
+            accessible-id: "preview-retry";
+            icon: @image-url("../../resources/icons/refresh.svg");
+            text: @tr("Retry");
+            width: 128px;
+            enabled: root.can-toggle-details;
+            dark-theme: root.dark-theme;
+            clicked => { root.retry-requested(); }
+          }
         }
       }
 
@@ -146,13 +181,13 @@ export component PreviewPane inherits Rectangle {
     }
 
     summary := Rectangle {
-      y: root.fitted-height + root.panel-spacing;
+      y: root.photo-budget + root.panel-spacing;
       width: parent.width;
       height: self.content-height + (root.preview-status != "" ? root.status-space : 0px);
       private property <length> title-height: root.stacked ? 32px : root.preview-tool-height;
-      private property <length> caption-height: root.content.caption == "" ? 0px : caption.height + root.caption-gap;
-      private property <length> content-height: !root.has-wallpaper ? 0px
-        : root.stacked ? toolbar.y + toolbar.height : self.title-height + self.caption-height;
+      private property <length> content-height: !root.has-wallpaper ? 0px : root.stacked
+        ? toolbar.y + toolbar.height
+        : credit.visible ? credit.y + credit.height : caption.y + caption.height;
 
       if root.has-wallpaper: Heading {
         accessible-role: text;
@@ -168,21 +203,41 @@ export component PreviewPane inherits Rectangle {
       }
 
       caption := BodyText {
-        visible: root.has-wallpaper && root.content.caption != "";
+        visible: root.has-wallpaper && (root.content.caption != "" || root.content.credit == "");
+        accessible-role: text;
+        accessible-id: "preview-caption";
         x: 0px;
         y: summary.title-height + root.caption-gap;
         width: parent.width;
-        height: min(self.preferred-height, root.caption-space - root.caption-gap);
-        text: root.content.caption;
+        height: root.content.credit == "" ? min(self.preferred-height, root.caption-height) : root.caption-height / 2;
+        text: root.content.caption != "" ? root.content.caption : root.content.details;
+        vertical-alignment: top;
         font-size: 14px;
-        wrap: word-wrap;
+        wrap: root.content.credit == "" ? TextWrap.word-wrap : TextWrap.no-wrap;
         dark-theme: root.dark-theme;
+        Tooltip { text: @markdown("\{parent.text}"); }
+      }
+
+      credit := BodyText {
+        visible: root.has-wallpaper && root.content.credit != "";
+        accessible-role: text;
+        accessible-id: "preview-credit";
+        x: 0px;
+        y: caption.y + (caption.visible ? caption.height : 0px);
+        width: parent.width;
+        height: caption.visible ? root.caption-height / 2 : min(self.preferred-height, root.caption-height);
+        text: root.content.credit;
+        vertical-alignment: top;
+        font-size: 13px;
+        wrap: caption.visible ? TextWrap.no-wrap : TextWrap.word-wrap;
+        dark-theme: root.dark-theme;
+        Tooltip { text: @markdown("\{parent.text}"); }
       }
 
       toolbar := HorizontalLayout {
         visible: root.has-wallpaper;
-        x: root.stacked ? 0px : parent.width - self.width;
-        y: root.stacked ? summary.title-height + summary.caption-height + 8px : 0px;
+        x: parent.width - self.width;
+        y: root.stacked ? root.preview-tool-height + root.caption-space : 0px;
         width: self.preferred-width;
         height: root.preview-tool-height;
         spacing: root.wallpaper-actions-gap;
@@ -241,6 +296,8 @@ export component PreviewPane inherits Rectangle {
       }
 
       if root.preview-status != "": BodyText {
+        accessible-id: "preview-status";
+        accessible-role: text;
         x: 0px;
         y: summary.content-height;
         width: parent.width;
@@ -257,12 +314,10 @@ export component PreviewPane inherits Rectangle {
     }
 
     if root.details-open: Rectangle {
-      x: root.stacked ? 8px : parent.width - self.width - 8px;
-      y: root.fitted-height >= self.height + 16px
-        ? root.fitted-height - self.height - 8px
-        : summary.y + summary.height + 8px;
-      width: min(396px, parent.width);
-      height: root.details-height;
+      x: parent.width - self.width - 8px;
+      y: root.photo-budget - self.height - 8px;
+      width: min(464px, parent.width - 16px);
+      height: root.confirming-remove ? 112px : min(root.photo-budget - 16px, min(188px, metadata.height) + root.preview-tool-height + 36px);
       border-radius: 8px;
       border-width: 1px;
       border-color: SpotlitTheme.border_muted(root.dark-theme);
@@ -273,36 +328,66 @@ export component PreviewPane inherits Rectangle {
       accessible-role: AccessibleRole.groupbox;
       accessible-id: "preview-actions";
       accessible-label: @tr("Wallpaper Details");
-      accessible-description: root.content.details + ". " + root.content.path;
+      accessible-description: root.photo-info + ". " + root.content.details + ". " + root.content.path;
       TouchArea { clicked => {} }
 
-      Heading {
+      if root.confirming-remove: RemovalConfirmation {
         x: 14px;
-        y: 9px;
+        y: 10px;
         width: parent.width - 28px;
-        height: 21px;
-        size: 14;
-        text: root.content.title;
+        height: 88px;
+        id-prefix: "preview-remove";
+        question: root.content.favorite ? @tr("Remove this wallpaper and its favorite copy?") : @tr("Remove this wallpaper?");
+        subject: root.content.title;
+        confirm-label: @tr("Remove");
+        cancel-width: root.danger-action-width;
+        enabled: root.can-manage;
         dark-theme: root.dark-theme;
+        cancelled => { root.remove-cancelled(); }
+        confirmed => { root.remove-confirmed(); }
       }
-      BodyText {
+
+      ScrollView {
+        visible: !root.confirming-remove;
         x: 14px;
-        y: 32px;
+        y: 12px;
         width: parent.width - 28px;
-        height: 18px;
-        text: root.content.details;
-        dark-theme: root.dark-theme;
+        height: parent.height - root.preview-tool-height - 36px;
+        content-width: self.width;
+        content-height: metadata.height;
+
+        metadata := VerticalLayout {
+          width: parent.width - 14px;
+          height: self.preferred-height;
+          spacing: 6px;
+
+          if root.photo-info != "": BodyText {
+            accessible-role: text;
+            accessible-id: "preview-full-caption";
+            text: root.photo-info;
+            font-size: 14px;
+            vertical-alignment: top;
+            wrap: word-wrap;
+            overflow: clip;
+            height: self.preferred-height;
+            dark-theme: root.dark-theme;
+          }
+          if root.content.details != "": BodyText {
+            text: root.content.details;
+            font-weight: 600;
+            wrap: word-wrap;
+            height: self.preferred-height;
+            dark-theme: root.dark-theme;
+          }
+          if root.content.path != "": BodyText {
+            text: root.content.path;
+            wrap: word-wrap;
+            height: self.preferred-height;
+            dark-theme: root.dark-theme;
+          }
+        }
       }
-      BodyText {
-        x: 14px;
-        y: 51px;
-        width: parent.width - 28px;
-        height: 18px;
-        text: root.content.path;
-        dark-theme: root.dark-theme;
-        Tooltip { text: @markdown("\{root.content.path}"); }
-      }
-      HorizontalLayout {
+      if !root.confirming-remove: HorizontalLayout {
         x: 14px;
         y: parent.height - self.height - 12px;
         width: parent.width - 28px;
@@ -357,19 +442,12 @@ export component PreviewPane inherits Rectangle {
 
         Button {
           accessible-id: "preview-remove";
-          text: root.removing ? @tr("Removing") : root.confirming-remove ? @tr("Confirm Remove") : @tr("Remove");
-          assistive-label: root.removing ? @tr("Removing Wallpaper") : root.confirming-remove ? @tr("Confirm Remove Wallpaper") : @tr("Remove Wallpaper");
-          assistive-description: root.confirming-remove ? @tr("Activate again to remove this wallpaper. Press Escape to cancel.") : "";
+          text: @tr("Remove");
+          assistive-label: @tr("Remove Wallpaper");
           enabled: root.can-manage;
-          busy: root.removing;
-          cancel-enabled: root.confirming-remove && !root.user-command-pending;
-          danger: root.confirming-remove || root.removing;
           dark-theme: root.dark-theme;
           width: root.danger-action-width;
           height: root.preview-tool-height;
-          cancelled => {
-            root.remove-cancelled();
-          }
           clicked => {
             root.remove-requested();
           }

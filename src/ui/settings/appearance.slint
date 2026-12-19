@@ -1,11 +1,8 @@
 import { UiTheme } from "../models.slint";
 import { Button, MetricRow, SettingRow, SettingsSection, ToggleRow } from "../foundation.slint";
-import { ChoiceSegments, LanguageChoice } from "controls.slint";
+import { ChoiceSegments, LanguageChoice, SettingsPageLayout } from "controls.slint";
 
-export component AppearancePage inherits VerticalLayout {
-  in property <length> page-width: 460px;
-  in property <bool> dark-theme: false;
-  in property <bool> controls-enabled: true;
+export component AppearancePage inherits SettingsPageLayout {
   in-out property <bool> show-diagnostics: false;
   in property <bool> diagnostics-enabled: false;
   in property <bool> start-at-login-enabled: false;
@@ -21,9 +18,6 @@ export component AppearancePage inherits VerticalLayout {
   callback keep-running-in-background-changed(bool);
   callback language-selected(string);
   callback theme-selected(string);
-
-  width: root.page-width;
-  spacing: 16px;
 
   SettingsSection {
     width: root.page-width;

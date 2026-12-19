@@ -1,6 +1,14 @@
-import { UpdateStatus } from "models.slint";
+import { ArchiveStatus, UpdateStatus } from "models.slint";
 
 export global I18n {
+  public pure function archive-result(status: ArchiveStatus) -> string {
+    if status.phase == "error" { return @tr("Could not read the archive. Try again."); }
+    if status.phase == "stopped" { return @tr("Stopped. Added: {}. Failed: {}.", status.added, status.failed); }
+    if status.phase != "done" { return ""; }
+    if status.total == 0 { return @tr("No wallpapers to download."); }
+    return @tr("Added: {}. Failed: {}.", status.added, status.failed);
+  }
+
   public pure function message(value: string) -> string {
     if value == "Added to favorites" { return @tr("Added to favorites"); }
     if value == "Adding favorite" { return @tr("Adding favorite"); }

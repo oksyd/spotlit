@@ -1,8 +1,21 @@
 import { ComboBox } from "std-widgets.slint";
 import { Segment, SegmentGroup } from "../foundation.slint";
 
+export component SettingsPageLayout inherits VerticalLayout {
+  in property <length> page-width: 460px;
+  in property <bool> dark-theme: false;
+  in property <bool> controls-enabled: true;
+  width: root.page-width;
+  spacing: 14px;
+  @children
+}
+
+export global SettingsMetrics {
+  out property <length> field-width: 280px;
+}
+
 export component ChoiceField inherits ComboBox {
-  width: 254px;
+  width: SettingsMetrics.field-width;
   height: 34px;
 }
 
@@ -15,7 +28,7 @@ export component ChoiceSegments inherits SegmentGroup {
     / max(1, root.options.length - (root.last-option-width > 0px ? 1 : 0)) - 2px;
   in property <bool> enabled: true;
   callback chosen(int);
-  width: 254px;
+  width: SettingsMetrics.field-width;
 
   for option[i] in root.options: Segment {
     width: root.last-option-width > 0px && i == root.options.length - 1 ? root.last-option-width : root.slot-width;

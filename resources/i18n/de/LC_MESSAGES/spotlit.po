@@ -59,7 +59,7 @@ msgid "Bing download quality"
 msgstr "Bing-Downloadqualität"
 
 msgid "Keep screen on while locked"
-msgstr "Bei Sperre Bildschirm anlassen"
+msgstr "Bildschirm anlassen"
 
 msgid "Wallpaper blur"
 msgstr "Hintergrundunschärfe"
@@ -476,6 +476,15 @@ msgstr "Nicht geprüft"
 msgid "Loading preview"
 msgstr "Vorschau wird geladen"
 
+msgid "Could not load preview."
+msgstr "Vorschau konnte nicht geladen werden."
+
+msgid "Only the thumbnail is available."
+msgstr "Nur das Miniaturbild ist verfügbar."
+
+msgid "Retry"
+msgstr "Wiederholen"
+
 msgid "Preview pending"
 msgstr "Vorschau ausstehend"
 
@@ -539,23 +548,20 @@ msgstr "Exportieren"
 msgid "Removing"
 msgstr "Entfernen"
 
-msgid "Confirm Remove"
-msgstr "Entfernen bestätigen"
-
 msgid "Remove"
 msgstr "Entfernen"
 
 msgid "Removing Wallpaper"
 msgstr "Bild wird entfernt"
 
-msgid "Confirm Remove Wallpaper"
-msgstr "Bildentfernung bestätigen"
-
 msgid "Remove Wallpaper"
 msgstr "Bild entfernen"
 
-msgid "Activate again to remove this wallpaper. Press Escape to cancel."
-msgstr "Erneut ausführen, um das Bild zu entfernen. Escape bricht ab."
+msgid "Remove this wallpaper?"
+msgstr "Dieses Bild entfernen?"
+
+msgid "Remove this wallpaper and its favorite copy?"
+msgstr "Bild und Favoritenkopie entfernen?"
 
 msgid "Waiting for wallpaper"
 msgstr "Warte auf Hintergrundbild"
@@ -840,8 +846,8 @@ msgstr "Cache wird geleert"
 msgid "Confirm Clear Cache"
 msgstr "Cache-Leerung bestätigen"
 
-msgid "Activate again to clear cached wallpapers. Press Escape to cancel."
-msgstr "Erneut ausführen, um den Cache zu leeren. Escape bricht ab."
+msgid "Clear wallpaper history?"
+msgstr "Bildverlauf löschen?"
 
 msgid "Settings operation in progress."
 msgstr "Einstellungsvorgang läuft."
@@ -983,6 +989,12 @@ msgstr "US-Ausgabe"
 
 msgid "Download ({})"
 msgstr "Herunterladen ({})"
+
+msgid "Checking"
+msgstr "Prüfen"
+
+msgid "Stopping"
+msgstr "Anhalten"
 
 msgid "Checking archive"
 msgstr "Archiv wird geprüft"

@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use crate::{
     MainWindow, WallpaperItem,
-    bridge::PreparedSnapshot,
+    bridge::{PreparedSnapshot, display_preview_source_path},
     command::Command,
     diagnostics::{self, Metric},
     image_cache,
@@ -48,7 +48,6 @@ pub struct AppState {
     snapshot_load_pending: Arc<AtomicBool>,
     last_present_refresh: Arc<Mutex<Option<Instant>>>,
     present_snapshot_generation: Arc<AtomicU64>,
-    preview_generation: Arc<AtomicU64>,
     preview_loader: PreviewLoaderHandle,
     auto_sync_state: Arc<(Mutex<bool>, Condvar)>,
     update_dir: PathBuf,
@@ -76,9 +75,7 @@ struct PreviewLoaderState {
 
 #[derive(Clone)]
 struct PreviewLoadRequest {
-    id: String,
-    path: PathBuf,
-    path_text: String,
+    key: PreviewRequestKey,
     generation: u64,
 }
 
@@ -90,7 +87,7 @@ struct PreviewRequestKey {
 
 struct ReadySelectedPreview {
     request: PreviewLoadRequest,
-    image: DecodedPreviewImage,
+    image: Option<DecodedPreviewImage>,
 }
 
 impl AppState {
@@ -139,8 +136,7 @@ impl AppState {
             }
         });
         let present_snapshot_generation = Arc::new(AtomicU64::new(0));
-        let preview_generation = Arc::new(AtomicU64::new(0));
-        let preview_loader = PreviewLoaderHandle::new(ui.clone(), Arc::clone(&preview_generation));
+        let preview_loader = PreviewLoaderHandle::new(ui.clone());
 
         Ok(Self {
             ui,
@@ -150,7 +146,6 @@ impl AppState {
             snapshot_load_pending,
             last_present_refresh: Arc::new(Mutex::new(None)),
             present_snapshot_generation,
-            preview_generation,
             preview_loader,
             auto_sync_state,
             update_dir,
@@ -267,6 +262,20 @@ impl AppState {
             };
 
             state.navigate_wallpaper(&app, delta);
+        });
+
+        let state = self.clone();
+        let ui = app.as_weak();
+        app.on_preview_load_requested(move || {
+            let Some(app) = ui.upgrade() else {
+                return;
+            };
+            if !app.get_has_selection() {
+                crate::ui_events::retry_current_preview(&app);
+            } else {
+                app.set_selected_preview_failed(false);
+                state.request_selected_preview(&app);
+            }
         });
 
         let state = self.clone();
@@ -573,7 +582,7 @@ impl AppState {
             let id = id.to_string();
             if let Some(app) = ui.upgrade() {
                 let removed_favorite_row = if !favorite && app.get_favorites_only_enabled() {
-                    model_row_by_id(&app.get_favorite_wallpapers(), id.as_str())
+                    model_row_by_id(&app.get_library_items(), id.as_str())
                 } else {
                     None
                 };
@@ -1180,6 +1189,8 @@ impl AppState {
                 return;
             }
 
+            // The tray detaches the UI sink, so progress notifications may have been missed.
+            state.history.show(&app);
             if !state.apply_cached_snapshot(&app) && !should_load_snapshot {
                 state.request_snapshot_load_once();
             }
@@ -1192,7 +1203,6 @@ impl AppState {
     pub fn cancel_window_work(&self) {
         self.present_snapshot_generation
             .fetch_add(1, Ordering::AcqRel);
-        self.preview_generation.fetch_add(1, Ordering::AcqRel);
         self.preview_loader.cancel_pending();
         self.snapshot_load_pending.store(false, Ordering::Release);
     }
@@ -1341,19 +1351,6 @@ impl AppState {
         }
     }
 
-    fn load_selected_preview_async(&self, id: String, path: PathBuf) {
-        let generation = self.preview_generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let path_text = path.to_string_lossy().into_owned();
-        let request = PreviewLoadRequest {
-            id,
-            path,
-            path_text,
-            generation,
-        };
-
-        self.preview_loader.queue(request);
-    }
-
     fn navigate_wallpaper(&self, app: &MainWindow, delta: i32) {
         let model = app.get_library_items();
         let Some((row, item)) = next_visible_wallpaper(app, &model, delta) else {
@@ -1379,11 +1376,7 @@ impl AppState {
     }
 
     fn align_selection_to_visible_filter(&self, app: &MainWindow) {
-        let model = if app.get_favorites_only_enabled() {
-            app.get_favorite_wallpapers()
-        } else {
-            app.get_wallpapers()
-        };
+        let model = app.get_library_items();
         let removing_id = app.get_removing_wallpaper_id();
 
         if model_row_by_id_except(
@@ -1418,7 +1411,7 @@ impl AppState {
             return;
         }
 
-        let favorites = app.get_favorite_wallpapers();
+        let favorites = app.get_library_items();
         let row_count = favorites.row_count();
         if row_count == 0 {
             if app.get_has_current() {
@@ -1473,24 +1466,29 @@ impl AppState {
         app.set_show_current_details(false);
         clear_transient_action_feedback(app);
 
-        apply_selected_preview_placeholder(app, &item);
-        app.set_selected_wallpaper(item.clone());
+        crate::bridge::clear_selected_preview(app);
+        if item.thumbnail_ready {
+            app.set_selected_preview(item.thumbnail.clone());
+            app.set_selected_preview_ready(true);
+        }
+        app.set_selected_wallpaper(item);
         app.set_has_selection(true);
         app.set_pending_remove_id(SharedString::default());
+        self.request_selected_preview(app);
+    }
 
-        let preview_source = preview_source(&item);
-        if preview_source.is_empty()
-            || (item.id == app.get_current_id()
-                && preview_source == app.get_current_preview_source_path())
-        {
+    fn request_selected_preview(&self, app: &MainWindow) {
+        let item = app.get_selected_wallpaper();
+        let path = display_preview_source_path(&item);
+        if path.is_empty() {
             return;
         }
-
-        let id = item.id.to_string();
-        let path = preview_source.to_string();
-        let ui = app.as_weak();
-        if !apply_cached_selected_preview(&ui, &id, &path) {
-            self.load_selected_preview_async(id, PathBuf::from(path));
+        if let Some(image) = image_cache::display_preview(item.id.as_str(), path.as_str()) {
+            crate::bridge::apply_selected_preview(app, image, path);
+            diagnostics::apply_to_ui(app);
+        } else {
+            self.preview_loader
+                .queue(item.id.to_string(), path.to_string());
         }
     }
 }
@@ -1526,7 +1524,7 @@ fn show_update_feedback(ui: &slint::Weak<MainWindow>, message: &'static str) {
 }
 
 impl PreviewLoaderHandle {
-    fn new(ui: UiSink, generation: Arc<AtomicU64>) -> Self {
+    fn new(ui: UiSink) -> Self {
         let state = Arc::new(PreviewLoaderState {
             pending: Mutex::new(None),
             last_request: Mutex::new(None),
@@ -1536,16 +1534,21 @@ impl PreviewLoaderHandle {
         Self {
             state,
             ui,
-            generation,
+            generation: Arc::new(AtomicU64::new(0)),
             started: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    fn queue(&self, request: PreviewLoadRequest) {
-        if self.remember_request(&request) {
+    fn queue(&self, id: String, path_text: String) {
+        let key = PreviewRequestKey { id, path_text };
+        if self.remember_request(&key) {
             return;
         }
 
+        let request = PreviewLoadRequest {
+            key,
+            generation: self.generation.fetch_add(1, Ordering::AcqRel) + 1,
+        };
         let queued = match self.state.pending.lock() {
             Ok(mut pending) => {
                 *pending = Some(request);
@@ -1587,15 +1590,14 @@ impl PreviewLoaderHandle {
         }
     }
 
-    fn remember_request(&self, request: &PreviewLoadRequest) -> bool {
+    fn remember_request(&self, key: &PreviewRequestKey) -> bool {
         match self.state.last_request.lock() {
             Ok(mut last_request) => {
-                let key = request.key();
-                if last_request.as_ref() == Some(&key) {
+                if last_request.as_ref() == Some(key) {
                     return true;
                 }
 
-                *last_request = Some(key);
+                *last_request = Some(key.clone());
                 false
             }
             Err(error) => {
@@ -1606,6 +1608,7 @@ impl PreviewLoaderHandle {
     }
 
     fn cancel_pending(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         match self.state.pending.lock() {
             Ok(mut pending) => {
                 *pending = None;
@@ -1625,15 +1628,6 @@ impl PreviewLoaderHandle {
         }
 
         self.state.changed.notify_all();
-    }
-}
-
-impl PreviewLoadRequest {
-    fn key(&self) -> PreviewRequestKey {
-        PreviewRequestKey {
-            id: self.id.clone(),
-            path_text: self.path_text.clone(),
-        }
     }
 }
 
@@ -1667,28 +1661,26 @@ fn run_preview_loader(ui: UiSink, generation: Arc<AtomicU64>, state: Arc<Preview
         }
 
         let started_at = Instant::now();
-        let Some(image) = decode_display_image(&request.path) else {
+        let image = decode_display_image(std::path::Path::new(&request.key.path_text));
+        if image.is_some() {
+            diagnostics::record(Metric::CurrentPreview, started_at.elapsed());
+        } else {
             tracing::warn!(
-                id = %request.id,
-                path = %request.path.display(),
+                id = %request.key.id,
+                path = %request.key.path_text,
                 "failed to decode selected preview"
             );
-            clear_last_preview_request(&state, &request);
-            continue;
-        };
-        diagnostics::record(Metric::CurrentPreview, started_at.elapsed());
+        }
         if generation.load(Ordering::Acquire) != request.generation {
-            clear_last_preview_request(&state, &request);
             continue;
         }
-
+        clear_last_preview_request(&state, &request.key);
         post_selected_preview(
             ui.clone(),
             Arc::clone(&generation),
             ReadySelectedPreview { request, image },
             SELECTED_PREVIEW_RESULT_RETRIES,
         );
-        clear_active_preview_request(&state);
     }
 }
 
@@ -1718,27 +1710,31 @@ fn post_selected_preview(
             return;
         }
 
+        let key = ready.request.key;
         let selected = app.get_selected_wallpaper();
         if !app.get_has_selection()
-            || selected.id.as_str() != ready.request.id
-            || !selected_matches_preview_source(&selected, &ready.request.path_text)
+            || selected.id.as_str() != key.id
+            || display_preview_source_path(&selected).as_str() != key.path_text
         {
             return;
         }
-
-        let image = ready.image.into_slint_image();
-        image_cache::remember_display_preview(&ready.request.id, &ready.request.path_text, &image);
-        crate::bridge::apply_selected_preview(&app, image, ready.request.path_text.into());
+        let Some(image) = ready.image else {
+            app.set_selected_preview_failed(true);
+            return;
+        };
+        let image = image.into_slint_image();
+        image_cache::remember_display_preview(&key.id, &key.path_text, &image);
+        crate::bridge::apply_selected_preview(&app, image, key.path_text.into());
         diagnostics::apply_to_ui(&app);
     }) {
         tracing::warn!(%error, "failed to queue selected preview on UI event loop");
     }
 }
 
-fn clear_last_preview_request(state: &PreviewLoaderState, request: &PreviewLoadRequest) {
+fn clear_last_preview_request(state: &PreviewLoaderState, key: &PreviewRequestKey) {
     match state.last_request.lock() {
         Ok(mut last_request) => {
-            if last_request.as_ref() == Some(&request.key()) {
+            if last_request.as_ref() == Some(key) {
                 *last_request = None;
             }
         }
@@ -1746,39 +1742,6 @@ fn clear_last_preview_request(state: &PreviewLoaderState, request: &PreviewLoadR
             tracing::warn!(%error, "selected preview request cache was poisoned");
         }
     }
-}
-
-fn clear_active_preview_request(state: &PreviewLoaderState) {
-    match state.last_request.lock() {
-        Ok(mut last_request) => {
-            *last_request = None;
-        }
-        Err(error) => {
-            tracing::warn!(%error, "selected preview request cache was poisoned");
-        }
-    }
-}
-
-fn apply_cached_selected_preview(ui: &slint::Weak<MainWindow>, id: &str, path: &str) -> bool {
-    let Some(image) = image_cache::display_preview(id, path) else {
-        return false;
-    };
-
-    let Some(app) = ui.upgrade() else {
-        return false;
-    };
-
-    let selected = app.get_selected_wallpaper();
-    if !app.get_has_selection()
-        || selected.id.as_str() != id
-        || !selected_matches_preview_source(&selected, path)
-    {
-        return false;
-    }
-
-    crate::bridge::apply_selected_preview(&app, image, path.into());
-    diagnostics::apply_to_ui(&app);
-    true
 }
 
 fn cache_latest_snapshot(
@@ -1910,10 +1873,6 @@ fn latest_settings_snapshot(
             Arc::new(PreparedSnapshot::settings_only(settings))
         }
     }
-}
-
-fn selected_matches_preview_source(item: &crate::WallpaperItem, path: &str) -> bool {
-    item.preview_path.as_str() == path || item.image_path.as_str() == path
 }
 
 fn filter_library(model: ModelRc<WallpaperItem>, query: SharedString) -> ModelRc<WallpaperItem> {
@@ -2172,33 +2131,6 @@ fn has_pending_action_feedback(app: &MainWindow) -> bool {
         || app.get_clean_cache_pending()
 }
 
-fn apply_selected_preview_placeholder(app: &MainWindow, item: &WallpaperItem) {
-    let preview_source = preview_source(item);
-
-    if item.id == app.get_current_id() && app.get_current_preview_ready() {
-        app.set_selected_preview(app.get_current_preview());
-        app.set_selected_preview_ready(true);
-        app.set_selected_preview_path(app.get_current_preview_path());
-    } else if item.thumbnail_ready {
-        app.set_selected_preview(item.thumbnail.clone());
-        app.set_selected_preview_ready(true);
-        app.set_selected_preview_path(preview_source);
-    } else if !(app.get_has_selection()
-        && app.get_selected_wallpaper().id == item.id
-        && app.get_selected_preview_ready())
-    {
-        crate::bridge::clear_selected_preview(app);
-    }
-}
-
-fn preview_source(item: &WallpaperItem) -> SharedString {
-    if item.preview_path.is_empty() {
-        item.image_path.clone()
-    } else {
-        item.preview_path.clone()
-    }
-}
-
 fn clear_pending_sync(ui: &slint::Weak<MainWindow>) {
     let Some(app) = ui.upgrade() else {
         return;
@@ -2288,10 +2220,7 @@ fn rollback_favorite(ui: &slint::Weak<MainWindow>, id: &str, attempted_favorite:
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Condvar, Mutex, atomic::AtomicU64},
-    };
+    use std::sync::{Arc, Condvar, Mutex};
 
     use crate::core::AppConfig;
 
@@ -2302,9 +2231,8 @@ mod tests {
     use crate::worker_event::CommandFailure;
 
     use super::{
-        PreviewLoadRequest, PreviewLoaderHandle, WorkerEventPostDecision,
-        clear_active_preview_request, clear_last_preview_request, update_scheduler_from_event,
-        worker_event_post_decision,
+        PreviewLoaderHandle, PreviewRequestKey, WorkerEventPostDecision,
+        clear_last_preview_request, update_scheduler_from_event, worker_event_post_decision,
     };
 
     #[test]
@@ -2347,14 +2275,14 @@ mod tests {
     }
 
     #[test]
-    fn clearing_active_preview_request_allows_same_request_again() {
+    fn finishing_an_old_preview_does_not_release_a_newer_request() {
         let loader = test_preview_loader();
-        let request = preview_request("id", "preview.jpg");
-
-        assert!(!loader.remember_request(&request));
-        clear_active_preview_request(&loader.state);
-
-        assert!(!loader.remember_request(&request));
+        let old = preview_request("previous", "previous.jpg");
+        let current = preview_request("current", "current.jpg");
+        assert!(!loader.remember_request(&old));
+        assert!(!loader.remember_request(&current));
+        clear_last_preview_request(&loader.state, &old);
+        assert!(loader.remember_request(&current));
     }
 
     #[test]
@@ -2427,15 +2355,13 @@ mod tests {
     }
 
     fn test_preview_loader() -> PreviewLoaderHandle {
-        PreviewLoaderHandle::new(UiSink::default(), Arc::new(AtomicU64::new(0)))
+        PreviewLoaderHandle::new(UiSink::default())
     }
 
-    fn preview_request(id: &str, path: &str) -> PreviewLoadRequest {
-        PreviewLoadRequest {
+    fn preview_request(id: &str, path: &str) -> PreviewRequestKey {
+        PreviewRequestKey {
             id: id.to_string(),
-            path: PathBuf::from(path),
             path_text: path.to_string(),
-            generation: 1,
         }
     }
 

@@ -294,6 +294,30 @@ fn file_stem_slug(value: &str) -> String {
 
     slug.trim_matches('-').to_string()
 }
+
+pub(crate) fn bing_information(raw: &str) -> (Option<&str>, Option<&str>) {
+    let line = raw.trim();
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if let Some(body) = line.strip_suffix(close)
+            && let Some((index, _)) = body.rmatch_indices(open).find(|(index, _)| {
+                body[index + open.len_utf8()..]
+                    .trim_start()
+                    .starts_with('©')
+            })
+        {
+            return (
+                Some(body[..index].trim_end()),
+                Some(body[index + open.len_utf8()..].trim()),
+            );
+        }
+    }
+    if line.starts_with('©') {
+        (None, Some(line))
+    } else {
+        ((!line.is_empty()).then_some(line), None)
+    }
+}
+
 pub(crate) fn bing_identity(base: &str) -> Option<(&str, &str)> {
     let id = base.strip_prefix("/th?id=OHR.")?.split('&').next()?;
     let (slug, edition) = id.rsplit_once('_')?;

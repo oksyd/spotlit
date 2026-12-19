@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { LibraryViewport, WallpaperItem } from "models.slint";
 import { ActionFocus, BodyText, FocusRing, Heading } from "foundation.slint";
 import { SpotlitTheme } from "theme.slint";
@@ -106,6 +106,7 @@ export component FilterTabs inherits Rectangle {
     spacing: 2px;
 
     FilterSegment {
+      accessible-id: "filter-all";
       text: @tr("All");
       context: @tr("Library");
       selected: !root.favorites-only;
@@ -120,6 +121,7 @@ export component FilterTabs inherits Rectangle {
     }
 
     FilterSegment {
+      accessible-id: "filter-favorites";
       text: @tr("Favorites");
       context: @tr("Library");
       selected: root.favorites-only;
@@ -278,6 +280,7 @@ export component ThumbnailArt inherits Rectangle {
 export component WallpaperRow inherits Rectangle {
   in property <WallpaperItem> item;
   in property <bool> active: false;
+  in property <bool> highlighted: false;
   in property <bool> daily: false;
   in property <bool> last-applied: false;
   in property <string> last-applied-time;
@@ -316,10 +319,11 @@ export component WallpaperRow inherits Rectangle {
   private property <bool> show-favorite-action: !root.row-removing && (root.item.favorite || root.favorite-busy || (root.enabled && root.favorite-action-enabled && (root.active || touch.has-hover || favorite-action.focused || key-focus.has-focus)));
 
   Tooltip {
-    text: @markdown("**\{root.item.title}**\n\n\{root.item.list-subtitle}\n\n\{root.item.caption}");
+    text: @markdown("**\{root.item.title}**\n\n\{root.item.list-subtitle}\n\n\{root.item.caption}\n\n\{root.item.credit}");
   }
 
   accessible-role: list-item;
+  accessible-id: "wallpaper-" + root.item.id;
   accessible-enabled: root.row-selectable;
   accessible-label: root.item.title;
   accessible-description: root.accessible-details;
@@ -451,7 +455,7 @@ export component WallpaperRow inherits Rectangle {
     }
   }
 
-  if root.row-selectable && key-focus.has-focus: FocusRing {
+  if root.row-selectable && (key-focus.has-focus || root.highlighted): FocusRing {
     x: 1px;
     y: 1px;
     width: root.width - 2px;
@@ -492,8 +496,10 @@ export component WallpaperRow inherits Rectangle {
   }
 }
 
-export component WallpaperList inherits ListView {
+export component WallpaperList inherits ScrollView {
   in property <[WallpaperItem]> items;
+  in property <int> columns: 1;
+  in property <int> highlighted-index: -1;
   in property <string> selected-id: "";
   in property <string> daily-id;
   in property <string> last-applied-id;
@@ -505,13 +511,37 @@ export component WallpaperList inherits ListView {
   in property <bool> dark-theme: false;
   in property <length> row-height: 72px;
   in property <length> row-gutter: 12px;
+  private property <length> column-gap: 8px;
+  private property <int> row-count: ceil(root.items.length / root.columns);
+  content-height: root.row-count * root.row-height;
+  content-width: root.visible-width;
+  // A slot is one wallpaper. Only instantiate the rows intersecting the viewport.
+  private property <int> first-row: max(0, floor(-root.content-y / root.row-height));
   private property <LibraryViewport> visible-rows: {
-    first: max(0, floor(-root.content-y / root.row-height)),
-    count: ceil(root.visible-height / root.row-height) + 1,
+    first: root.first-row * root.columns,
+    count: (ceil(root.visible-height / root.row-height) + 1) * root.columns,
   };
+  private property <int> previous-columns: 1;
+  private property <int> previous-first;
+  public function reveal(index: int) {
+    let top = floor(index / root.columns) * root.row-height;
+    root.content-y = -clamp(-root.content-y, max(0px, top + root.row-height - root.visible-height), top);
+  }
   callback viewport-reported(LibraryViewport);
-  init => { root.viewport-reported(root.visible-rows); }
-  changed visible-rows => { root.viewport-reported(root.visible-rows); }
+  init => { root.report-viewport(); }
+  changed columns => { root.report-viewport(); }
+  changed visible-rows => { root.report-viewport(); }
+  function report-viewport() {
+    if root.previous-columns != root.columns {
+      // ScrollView may already have clamped content-y for the new row count.
+      root.previous-columns = root.columns;
+      let top = floor(root.previous-first / root.columns) * root.row-height;
+      root.content-y = -min(top, max(0px, root.content-height - root.visible-height));
+      if root.highlighted-index >= 0 { root.reveal(root.highlighted-index); }
+    }
+    root.previous-first = root.visible-rows.first;
+    root.viewport-reported(root.visible-rows);
+  }
   callback selected(WallpaperItem);
   callback favorite-toggled(string, bool);
 
@@ -519,25 +549,24 @@ export component WallpaperList inherits ListView {
   accessible-enabled: root.enabled;
   accessible-label: root.assistive-label;
 
-  for item[i] in root.items: WallpaperRow {
-    item: item;
-    active: root.selected-id == item.id;
-    daily: root.daily-id != "" && root.daily-id == item.id;
-    last-applied: root.last-applied-id != "" && root.last-applied-id == item.id;
+  for slot in max(0, min(root.visible-rows.count, root.items.length - root.visible-rows.first)): WallpaperRow {
+    private property <int> item-index: root.visible-rows.first + slot;
+    x: mod(slot, root.columns) * (self.width + root.column-gap);
+    y: floor(self.item-index / root.columns) * root.row-height;
+    width: (root.visible-width - root.row-gutter - (root.columns - 1) * root.column-gap) / root.columns;
+    row-height: root.row-height;
+    item: root.items[self.item-index];
+    highlighted: self.item-index == root.highlighted-index;
+    active: root.selected-id == self.item.id;
+    daily: root.daily-id != "" && root.daily-id == self.item.id;
+    last-applied: root.last-applied-id != "" && root.last-applied-id == self.item.id;
     last-applied-time: root.last-applied-time;
     enabled: root.enabled;
     favorite-action-enabled: root.favorite-action-enabled;
     favorite-pending-id: root.favorite-pending-id;
     removing-wallpaper-id: root.removing-wallpaper-id;
     dark-theme: root.dark-theme;
-    row-height: root.row-height;
-    width: root.width - root.row-gutter;
-    height: root.row-height;
-    selected(item) => {
-      root.selected(item);
-    }
-    favorite-toggled(item, favorite) => {
-      root.favorite-toggled(item.id, favorite);
-    }
+    selected(item) => { root.selected(item); }
+    favorite-toggled(item, favorite) => { root.favorite-toggled(item.id, favorite); }
   }
 }

@@ -1,12 +1,9 @@
 import { LineEdit, ProgressIndicator } from "std-widgets.slint";
 import { BodyText, Button, SettingRow, SettingsSection, ToggleRow } from "../foundation.slint";
 import { UpdateAction, UpdateStatus, UpdateTransfer } from "../models.slint";
-import { ChoiceField } from "controls.slint";
+import { ChoiceField, SettingsPageLayout, SettingsMetrics } from "controls.slint";
 
-export component UpdatesPage inherits VerticalLayout {
-  in property <length> page-width: 460px;
-  in property <bool> dark-theme: false;
-  in property <bool> controls-enabled: true;
+export component UpdatesPage inherits SettingsPageLayout {
   in property <bool> external-action-pending: false;
   in property <string> external-action-key: "";
   in property <bool> automatic-update-checks-enabled: true;
@@ -50,9 +47,6 @@ export component UpdatesPage inherits VerticalLayout {
   private property <bool> working: root.update-status-kind == UpdateStatus.checking
     || root.update-status-kind == UpdateStatus.downloading || root.update-status-kind == UpdateStatus.installing;
 
-  width: root.page-width;
-  spacing: 16px;
-
   if root.visible: SettingsSection {
     width: root.page-width;
     title: @tr("Version and updates");
@@ -75,7 +69,7 @@ export component UpdatesPage inherits VerticalLayout {
       BodyText {
         text: root.update-status-text;
         dark-theme: root.dark-theme;
-        width: root.working ? 298px : 224px;
+        width: root.working ? SettingsMetrics.field-width : 224px;
         horizontal-alignment: right;
       }
 
@@ -150,7 +144,6 @@ export component UpdatesPage inherits VerticalLayout {
       dark-theme: root.dark-theme;
 
       ChoiceField {
-        width: 298px;
         accessible-id: "proxy-mode";
         accessible-label: @tr("Proxy for updates");
         enabled: root.controls-enabled;
@@ -172,7 +165,7 @@ export component UpdatesPage inherits VerticalLayout {
         placeholder-text: "http://127.0.0.1:7890";
         accessible-label: @tr("HTTP Proxy Address");
         enabled: root.controls-enabled;
-        width: 298px;
+        width: SettingsMetrics.field-width;
         height: 34px;
         accepted => { root.save-proxy(); }
       }

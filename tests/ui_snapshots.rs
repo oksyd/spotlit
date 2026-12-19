@@ -83,7 +83,9 @@ fn main_window_visual_snapshots() -> Result<(), Box<dyn Error>> {
     assert_proxy_close_confirmation(&runtime)?;
     assert_settings_layout(&runtime)?;
     assert_manual_apply_targets_preview(&runtime)?;
+    assert_removal_confirmation(&runtime)?;
     assert_preview_fits_image(&runtime)?;
+    assert_preview_retry(&runtime)?;
     assert_library_reports_scrolled_rows(&runtime)?;
 
     let ui = SnapshotHarness::new()?;
@@ -348,6 +350,17 @@ fn assert_library_reports_scrolled_rows(runtime: &SnapshotRuntime) -> Result<(),
         Model,
         platform::{Key, WindowEvent},
     };
+    let open_search = || -> Result<(), Box<dyn Error>> {
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        runtime.press_key(ui.window(), 'f')?;
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+        assert!(ui.get_search_open());
+        Ok(())
+    };
     let browse_first = ui.get_library_viewport().first;
     let query_seen = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let received = query_seen.clone();
@@ -357,15 +370,7 @@ fn assert_library_reports_scrolled_rows(runtime: &SnapshotRuntime) -> Result<(),
     });
     ui.on_sync_requested(|| panic!("typing in search must not apply a wallpaper"));
     ui.on_favorite_toggled(|_, _| panic!("typing in search must not favorite a wallpaper"));
-    ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: Key::Control.into(),
-    });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "f".into() });
-    ui.window().dispatch_event(WindowEvent::KeyReleased {
-        text: Key::Control.into(),
-    });
-    assert!(ui.get_search_open());
+    open_search()?;
     for ch in ["d", "f", "s"] {
         ui.window()
             .dispatch_event(WindowEvent::KeyPressed { text: ch.into() });
@@ -373,12 +378,44 @@ fn assert_library_reports_scrolled_rows(runtime: &SnapshotRuntime) -> Result<(),
     runtime.render(ui.window())?;
     assert_eq!(ui.get_library_items().row_count(), 0);
     assert_eq!(query_seen.borrow().as_str(), "dfs");
+    let empty = runtime.find_by_id(ui.window(), "search-empty")?;
+    let search = runtime.find_by_id(ui.window(), "library-search")?;
+    let tabs = runtime.find_by_id(ui.window(), "filter-favorites")?;
+    assert!(tabs.is_visible() && empty.is_visible() && search.is_visible());
+    assert!(tabs.bounds().y + tabs.bounds().height <= search.bounds().y);
+    assert!(empty.bounds().y >= search.bounds().y + search.bounds().height);
+    assert!(empty.bounds().y + empty.bounds().height <= SNAPSHOT_SIZE.1 as f32);
     ui.window().dispatch_event(WindowEvent::KeyPressed {
         text: Key::Escape.into(),
     });
     runtime.render(ui.window())?;
     assert!(!ui.get_search_open());
     assert_eq!(ui.get_library_viewport().first, browse_first);
+
+    let weak = ui.as_weak();
+    ui.on_library_filter_selected(move |favorites| {
+        weak.unwrap().set_favorites_only_enabled(favorites);
+    });
+    open_search()?;
+    runtime.type_text(ui.window(), "sea")?;
+    runtime.render(ui.window())?;
+    click(runtime, &ui, "filter-favorites")?;
+    runtime.render(ui.window())?;
+    assert!(ui.get_search_open() && ui.get_favorites_only_enabled());
+    runtime.type_text(ui.window(), "s")?;
+    runtime.render(ui.window())?;
+    assert_eq!(query_seen.borrow().as_str(), "seas");
+    click(runtime, &ui, "filter-all")?;
+    ui.window().dispatch_event(WindowEvent::KeyPressRepeated {
+        text: Key::Escape.into(),
+    });
+    assert!(
+        ui.get_search_open(),
+        "a held Escape cannot dismiss another layer"
+    );
+    runtime.press_key(ui.window(), Key::Escape)?;
+    runtime.render(ui.window())?;
+    assert!(!ui.get_search_open() && !ui.get_favorites_only_enabled());
 
     let step = std::rc::Rc::new(std::cell::Cell::new(0));
     let received = step.clone();
@@ -400,6 +437,92 @@ fn assert_library_reports_scrolled_rows(runtime: &SnapshotRuntime) -> Result<(),
     runtime.render(ui.window())?;
     let viewport = ui.get_library_viewport();
     assert!((viewport.first..viewport.first + viewport.count).contains(&90));
+
+    let selected = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let received = selected.clone();
+    ui.on_wallpaper_selected(move |item| *received.borrow_mut() = item.id.to_string());
+    ui.on_filter_library(|items, query| {
+        use slint::ModelExt;
+        slint::ModelRc::new(items.filter(move |item| item.id.starts_with(query.as_str())))
+    });
+    ui.set_archive_status(spotlit::ArchiveStatus {
+        phase: "running".into(),
+        processed: 90,
+        total: 100,
+        ..Default::default()
+    });
+    for (size, columns) in [
+        (SNAPSHOT_SIZE, 1),
+        ((960, 1000), 2),
+        ((1280, 1350), 3),
+        ((764, 800), 2),
+    ] {
+        ui.invoke_reveal_library_row(50);
+        runtime.render(ui.window())?;
+        let first = ui.get_library_viewport().first;
+        resize_window(runtime, ui.window(), size)?;
+        runtime.render(ui.window())?;
+        let resized = ui.get_library_viewport();
+        assert!(
+            (resized.first..resized.first + resized.count).contains(&first),
+            "lost item {first} after resizing to {size:?}: {resized:?}"
+        );
+        runtime.press_key(ui.window(), Key::DownArrow)?;
+        assert_eq!(step.get(), columns);
+        runtime.press_key(ui.window(), Key::RightArrow)?;
+        assert_eq!(step.get(), 1);
+        ui.invoke_reveal_library_row(99);
+        runtime.render(ui.window())?;
+        let viewport = ui.get_library_viewport();
+        assert_eq!(viewport.first % columns, 0);
+        assert!((viewport.first..viewport.first + viewport.count).contains(&99));
+        click(runtime, &ui, "wallpaper-99")?;
+        assert_eq!(&*selected.borrow(), "99");
+
+        // Typing and moving the candidate must not change the preview until Enter.
+        open_search()?;
+        runtime.type_text(ui.window(), "1")?;
+        runtime.render(ui.window())?;
+        assert_eq!(ui.get_library_items().row_count(), 11);
+        let progress = runtime
+            .find_by_id(ui.window(), "archive-progress")?
+            .bounds();
+        let field = runtime.find_by_id(ui.window(), "library-search")?.bounds();
+        let toggle = runtime.find_by_id(ui.window(), "search-toggle")?.bounds();
+        assert!(field.width >= 180.);
+        assert!(field.y >= progress.y + progress.height || field.x + field.width <= progress.x);
+        assert!(progress.y >= toggle.y + toggle.height || progress.x + progress.width <= toggle.x);
+        runtime.press_key(ui.window(), Key::UpArrow)?;
+        runtime.render(ui.window())?;
+        assert!(
+            runtime
+                .find_by_id(ui.window(), "wallpaper-19")?
+                .is_visible()
+        );
+        runtime.press_key(ui.window(), Key::DownArrow)?;
+        assert_eq!(&*selected.borrow(), "99");
+        runtime.press_key(ui.window(), Key::Escape)?;
+        runtime.render(ui.window())?;
+        assert_eq!(ui.get_library_viewport().first, viewport.first);
+        assert_eq!(&*selected.borrow(), "99");
+
+        click(runtime, &ui, "search-toggle")?;
+        assert!(ui.get_search_open());
+        runtime.type_text(ui.window(), "1")?;
+        runtime.press_key(ui.window(), Key::DownArrow)?;
+        runtime.press_key(ui.window(), Key::DownArrow)?;
+        assert_eq!(&*selected.borrow(), "99");
+        runtime.press_key(ui.window(), Key::Return)?;
+        runtime.render(ui.window())?;
+        assert_eq!(&*selected.borrow(), "10");
+        assert!(
+            runtime
+                .find_by_id(ui.window(), "wallpaper-10")?
+                .is_visible()
+        );
+        click(runtime, &ui, "search-toggle")?;
+        assert!(!ui.get_search_open());
+    }
     ui.window().hide()?;
     Ok(())
 }
@@ -419,7 +542,8 @@ fn assert_preview_fits_image(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Er
     };
     let ui = spotlit::MainWindow::new()?;
     assert_eq!(runtime.use_preferred_size(ui.window(), 1.0)?, INITIAL_SIZE);
-    ui.set_current_caption("Photo description and original credit".into());
+    ui.set_current_caption("Lake Tahoe, California, United States".into());
+    ui.set_current_credit("© A. Example / Agency".into());
     ui.set_has_current(true);
     ui.set_current_id("test-preview".into());
     ui.set_current_title("Preview".into());
@@ -433,17 +557,24 @@ fn assert_preview_fits_image(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Er
     // Expected full-photo bounds in logical pixels, independent of the Slint bindings.
     for (size, selected, bounds, details) in [
         (INITIAL_SIZE, None, (14, 14, 796, 448), false),
-        ((1400, 560), Some((240, 180)), (259, 14, 499, 374), false),
+        ((1400, 560), Some((240, 180)), (233, 14, 552, 414), false),
         ((900, 650), Some((180, 320)), (158, 14, 261, 464), false),
-        ((804, 480), Some((480, 160)), (14, 14, 460, 153), true),
-        ((2560, 1440), None, (14, 14, 2114, 1189), false),
+        ((804, 480), Some((480, 160)), (14, 84, 460, 153), true),
+        ((960, 1000), None, (14, 14, 932, 524), false),
+        ((1280, 1350), None, (14, 14, 1252, 704), false),
+        ((2560, 1440), None, (14, 66, 2114, 1189), false),
     ] {
         resize_window(runtime, ui.window(), size)?;
         if let Some((w, h)) = selected {
             ui.set_selected_wallpaper(spotlit::WallpaperItem {
                 id: "selected-preview".into(),
                 title: "Another wallpaper".into(),
-                caption: if details { "" } else { "Original photo credit" }.into(),
+                caption: if details {
+                    Default::default()
+                } else {
+                    "A long place name, ".repeat(12).into()
+                },
+                credit: "© Photographer / Picture Library".into(),
                 ..Default::default()
             });
             ui.set_selected_preview(marked_image(w, h));
@@ -483,12 +614,27 @@ fn assert_preview_fits_image(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Er
             size,
             "selection must not resize the window"
         );
+        let credit = runtime.find_by_id(ui.window(), "preview-credit")?;
+        assert!(credit.is_visible());
+        let credit = credit.bounds();
+        let title = runtime.find_by_id(ui.window(), "preview-title")?.bounds();
+        if details {
+            assert_eq!(credit.y, title.y + title.height + 4.);
+        } else {
+            let caption = runtime.find_by_id(ui.window(), "preview-caption")?.bounds();
+            assert!(caption.y + caption.height <= credit.y);
+        }
+        let toolbar = runtime.find_by_id(ui.window(), "preview-apply")?.bounds();
+        assert!(credit.y >= toolbar.y + toolbar.height || credit.y + credit.height <= toolbar.y);
+        assert!(credit.y + credit.height <= size.1 as f32);
         if size == INITIAL_SIZE || details {
             let photo = runtime.find_by_id(ui.window(), "preview-image")?.bounds();
             click(runtime, &ui, "preview-more")?;
             assert!(ui.get_show_current_details());
             ui.set_action_feedback_text("Status".into());
             runtime.render(ui.window())?;
+            let status = runtime.find_by_id(ui.window(), "preview-status")?.bounds();
+            assert!(credit.y + credit.height <= status.y);
             assert_eq!(
                 photo,
                 runtime.find_by_id(ui.window(), "preview-image")?.bounds()
@@ -508,9 +654,52 @@ fn assert_preview_fits_image(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Er
             click(runtime, &ui, "preview-apply")?;
             assert_eq!(&*applied.borrow(), "selected-preview");
         }
+        if size.0 < size.1 {
+            let title = runtime.find_by_id(ui.window(), "preview-title")?.bounds();
+            let filter = runtime.find_by_id(ui.window(), "filter-all")?.bounds();
+            assert!((title.y - (y + h) as f32 - 12.).abs() < 1.);
+            assert!(filter.y > title.y + title.height);
+        }
     }
 
     resize_window(runtime, ui.window(), INITIAL_SIZE)?;
+    runtime.render(ui.window())?;
+    let apply = runtime.find_by_id(ui.window(), "preview-apply")?.bounds();
+    for ready in [false, true] {
+        ui.set_current_preview_ready(ready);
+        ui.set_current_caption("".into());
+        ui.set_current_credit("".into());
+        runtime.render(ui.window())?;
+        assert_eq!(
+            runtime.find_by_id(ui.window(), "preview-apply")?.bounds(),
+            apply
+        );
+    }
+    ui.set_current_preview(marked_image(180, 320));
+    ui.set_current_caption("Rocky Mountains, Colorado, United States".into());
+    ui.set_current_credit("© Photographer / Picture Library".into());
+    ui.set_current_description(
+        "Mountain panorama, Colorado, United States. "
+            .repeat(24)
+            .into(),
+    );
+    runtime.render(ui.window())?;
+    assert_eq!(
+        runtime.find_by_id(ui.window(), "preview-apply")?.bounds(),
+        apply
+    );
+    click(runtime, &ui, "preview-more")?;
+    runtime.render(ui.window())?;
+    let full = runtime.find_by_id(ui.window(), "preview-full-caption")?;
+    let remove = runtime.find_by_id(ui.window(), "preview-remove")?;
+    assert!(full.bounds().height > 40.);
+    runtime.scroll(&full, 0., -1000.)?;
+    runtime.advance_time(std::time::Duration::from_millis(400))?;
+    runtime.render(ui.window())?;
+    let scrolled = runtime.find_by_id(ui.window(), "preview-full-caption")?;
+    assert!(scrolled.bounds().y < full.bounds().y);
+    assert!(scrolled.bounds().y + scrolled.bounds().height <= remove.bounds().y);
+    runtime.press_key(ui.window(), slint::platform::Key::Escape)?;
     runtime.render(ui.window())?;
     let divider = runtime.find_by_id(ui.window(), "library-divider")?;
     let origin = divider.center();
@@ -583,6 +772,56 @@ fn assert_preview_fits_image(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Er
         slint::select_bundled_translation("en")?;
         ui.window().hide()?;
     }
+    Ok(())
+}
+
+fn assert_preview_retry(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Error>> {
+    let ui = spotlit::MainWindow::new()?;
+    ui.set_has_current(true);
+    ui.set_current_preview_source_path("missing.jpg".into());
+    ui.set_current_preview_failed(true);
+    ui.set_selected_wallpaper(spotlit::WallpaperItem {
+        id: "other".into(),
+        image_path: "other.jpg".into(),
+        ..Default::default()
+    });
+    ui.set_selected_preview(slint::Image::from_rgb8(slint::SharedPixelBuffer::new(
+        96, 54,
+    )));
+    ui.set_selected_preview_ready(true);
+    let weak = ui.as_weak();
+    ui.on_preview_load_requested(move || {
+        let ui = weak.unwrap();
+        if ui.get_has_selection() {
+            ui.set_selected_preview_failed(false);
+        } else {
+            ui.set_current_preview_failed(false);
+        }
+    });
+    ui.window().show()?;
+    resize_window(runtime, ui.window(), (764, 480))?;
+    ui.set_has_selection(true);
+    runtime.render(ui.window())?;
+    assert!(runtime.find_by_id(ui.window(), "preview-retry").is_err());
+    ui.set_selected_preview_failed(true);
+    for selected in [true, false] {
+        ui.set_has_selection(selected);
+        runtime.render(ui.window())?;
+        let error = runtime.find_by_id(ui.window(), "preview-error")?;
+        let retry = runtime.find_by_id(ui.window(), "preview-retry")?;
+        assert!(error.is_visible() && retry.is_visible() && retry.is_enabled());
+        assert!(error.bounds().x + error.bounds().width <= retry.bounds().x);
+        let action = runtime.find_by_id(ui.window(), "preview-apply")?.bounds();
+        runtime.click(&retry)?;
+        runtime.render(ui.window())?;
+        assert!(runtime.find_by_id(ui.window(), "preview-retry").is_err());
+        assert_eq!(
+            runtime.find_by_id(ui.window(), "preview-apply")?.bounds(),
+            action
+        );
+        assert_eq!(ui.get_current_preview_failed(), selected);
+    }
+    ui.window().hide()?;
     Ok(())
 }
 
@@ -673,6 +912,8 @@ fn assert_lock_screen_guidance(runtime: &SnapshotRuntime) -> Result<(), Box<dyn 
 }
 
 fn assert_manual_apply_targets_preview(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Error>> {
+    use slint::platform::{Key, WindowEvent};
+
     let ui = spotlit::MainWindow::new()?;
     ui.set_has_current(true);
     ui.set_current_id("preview-image".into());
@@ -685,10 +926,75 @@ fn assert_manual_apply_targets_preview(runtime: &SnapshotRuntime) -> Result<(), 
     ui.window().show()?;
     runtime.set_size(ui.window(), SNAPSHOT_SIZE, 1.0)?;
     runtime.render(ui.window())?;
+    for modifier in [Key::Control, Key::Meta, Key::Alt, Key::Shift] {
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: modifier.into(),
+        });
+        runtime.press_key(ui.window(), 's')?;
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: modifier.into(),
+        });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: "s".into() });
+    assert!(applied_ids.borrow().is_empty());
     ui.window()
         .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: "s".into() });
     assert_eq!(*applied_ids.borrow(), ["preview-image"]);
     ui.window().hide()?;
+    Ok(())
+}
+
+fn assert_removal_confirmation(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Error>> {
+    use slint::platform::{Key, WindowEvent};
+
+    let ui = spotlit::MainWindow::new()?;
+    let window = ui.window();
+    ui.set_has_current(true);
+    ui.set_current_id("today".into());
+    ui.set_current_title("Today's wallpaper".into());
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = calls.clone();
+    ui.on_wallpaper_remove_requested(move |id| received.borrow_mut().push(id.to_string()));
+    window.show()?;
+    resize_window(runtime, window, (764, 480))?;
+    runtime.render(window)?;
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Delete.into(),
+    });
+    runtime.render(window)?;
+    window.dispatch_event(WindowEvent::KeyPressRepeated {
+        text: Key::Delete.into(),
+    });
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Delete.into(),
+    });
+    runtime.press_key(window, Key::Delete)?;
+    assert_eq!(ui.get_pending_remove_id(), "today");
+    assert!(calls.borrow().is_empty());
+    runtime.press_key(window, Key::Return)?;
+    runtime.render(window)?;
+    assert!(
+        ui.get_pending_remove_id().is_empty(),
+        "the default is cancel"
+    );
+    assert!(calls.borrow().is_empty());
+
+    click(runtime, &ui, "preview-more")?;
+    runtime.render(window)?;
+    let remove = runtime.find_by_id(window, "preview-remove")?;
+    double_click_at(runtime, window, remove.center())?;
+    assert!(
+        calls.borrow().is_empty(),
+        "a double click must not remove a wallpaper"
+    );
+    runtime.press_key(window, Key::Delete)?;
+    runtime.render(window)?;
+    let confirm = runtime.find_by_id(window, "preview-remove-confirm")?;
+    assert!(confirm.bounds().x + confirm.bounds().width <= remove.bounds().x);
+    runtime.click(&confirm)?;
+    assert_eq!(*calls.borrow(), ["today"]);
+    window.hide()?;
     Ok(())
 }
 
@@ -721,6 +1027,17 @@ fn assert_history_confirmation(runtime: &SnapshotRuntime) -> Result<(), Box<dyn 
     );
     ui.set_favorite_wallpapers(Default::default());
     runtime.render(ui.window())?;
+    let clear = runtime.find_by_id(ui.window(), "history-clear")?;
+    double_click_at(runtime, ui.window(), clear.center())?;
+    assert_eq!(
+        calls.get(),
+        0,
+        "double-clicking cleanup must not delete history"
+    );
+    if ui.get_pending_clean_cache() {
+        runtime.press_key(ui.window(), slint::platform::Key::Escape)?;
+        runtime.render(ui.window())?;
+    }
     click(runtime, &ui, "history-clear")?;
     assert!(ui.get_pending_clean_cache());
     assert_eq!(calls.get(), 0);
@@ -734,7 +1051,10 @@ fn assert_history_confirmation(runtime: &SnapshotRuntime) -> Result<(), Box<dyn 
         0,
         "switching pages must cancel pending deletion"
     );
-    click(runtime, &ui, "history-clear")?;
+    runtime.render(ui.window())?;
+    let confirm = runtime.find_by_id(ui.window(), "history-confirm")?;
+    assert!(confirm.bounds().x + confirm.bounds().width <= clear.bounds().x);
+    runtime.click(&confirm)?;
     assert_eq!(calls.get(), 1);
     ui.window().hide()?;
     Ok(())
@@ -807,6 +1127,69 @@ fn assert_archive_requires_confirmation(runtime: &SnapshotRuntime) -> Result<(),
         [false, true],
         "second click confirms the download"
     );
+    click(runtime, &ui, "settings-close")?;
+    ui.set_settings_page(spotlit::SettingsPage::App);
+    resize_window(runtime, ui.window(), (764, 480))?;
+    runtime.render(ui.window())?;
+    let tabs = runtime
+        .find_by_id(ui.window(), "filter-favorites")?
+        .bounds();
+    for phase in [
+        "checking", "error", "running", "done", "running", "stopping", "stopped",
+    ] {
+        ui.set_archive_status(spotlit::ArchiveStatus {
+            phase: phase.into(),
+            total: 15,
+            processed: 5,
+            added: 4,
+            failed: 1,
+            ..Default::default()
+        });
+        runtime.render(ui.window())?;
+        let progress = runtime.find_by_id(ui.window(), "archive-progress");
+        assert_eq!(
+            runtime
+                .find_by_id(ui.window(), "filter-favorites")?
+                .bounds(),
+            tabs
+        );
+        if matches!(phase, "checking" | "running" | "stopping") {
+            let progress = progress?;
+            assert!(progress.is_visible());
+            assert!(tabs.x + tabs.width <= progress.bounds().x);
+            assert!(progress.bounds().x + progress.bounds().width < 764.);
+            if phase == "running" {
+                runtime.click(&progress)?;
+                runtime.render(ui.window())?;
+                assert!(ui.get_show_settings());
+                assert_eq!(ui.get_settings_page(), spotlit::SettingsPage::Storage);
+                assert!(!runtime.find_by_id(ui.window(), "limit-0")?.is_enabled());
+                click(runtime, &ui, "settings-close")?;
+            }
+        } else {
+            assert!(progress.is_err(), "no progress indicator after {phase}");
+            assert!(
+                runtime
+                    .find_by_id(ui.window(), "preview-status")?
+                    .is_visible()
+            );
+            let message = ui
+                .global::<spotlit::I18n>()
+                .invoke_archive_result(ui.get_archive_status());
+            assert_eq!(
+                message,
+                match phase {
+                    "done" => "Added: 4. Failed: 1.",
+                    "stopped" => "Stopped. Added: 4. Failed: 1.",
+                    _ => "Could not read the archive. Try again.",
+                }
+            );
+            runtime.advance_time(std::time::Duration::from_secs(5))?;
+            runtime.render(ui.window())?;
+            assert!(runtime.find_by_id(ui.window(), "preview-status").is_err());
+        }
+    }
+    assert_eq!(*calls.borrow(), [false, true]);
     ui.window().hide()?;
     Ok(())
 }
@@ -1039,6 +1422,21 @@ fn assert_settings_layout(runtime: &SnapshotRuntime) -> Result<(), Box<dyn Error
     click(runtime, &ui, "nav-storage")?;
     runtime.render(ui.window())?;
     assert_eq!(bounds("settings-dialog")?, dialog);
+    let quality = bounds("bing-quality")?;
+    ui.set_settings_feedback_text(
+        "Settings saved. Sign out of GNOME and sign back in to load the extension.".into(),
+    );
+    runtime.render(ui.window())?;
+    let feedback = bounds("settings-feedback")?;
+    let nav = bounds("nav-updates")?;
+    assert!(feedback.y >= nav.y + nav.height);
+    assert!(feedback.height > 20. && feedback.y + feedback.height < dialog.y + dialog.height);
+    assert!(feedback.x + feedback.width <= nav.x + nav.width);
+    assert_eq!(bounds("bing-quality")?, quality);
+    click(runtime, &ui, "nav-updates")?;
+    runtime.render(ui.window())?;
+    let proxy = bounds("proxy-mode")?;
+    assert_eq!((quality.x, quality.width), (proxy.x, proxy.width));
     ui.window().hide()?;
     Ok(())
 }
@@ -1052,6 +1450,23 @@ fn resize_window(
     window.dispatch_event(slint::platform::WindowEvent::Resized {
         size: slint::LogicalSize::new(size.0 as f32, size.1 as f32),
     });
+    Ok(())
+}
+
+// The first click replaces the button, but a real double click stays at the same coordinates.
+fn double_click_at(
+    runtime: &SnapshotRuntime,
+    window: &slint::Window,
+    position: slint::LogicalPosition,
+) -> Result<(), Box<dyn Error>> {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let button = PointerEventButton::Left;
+    runtime.move_pointer(window, position)?;
+    for _ in 0..2 {
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        runtime.render(window)?;
+    }
     Ok(())
 }
 
