@@ -28,6 +28,9 @@
   <url type="homepage">https://github.com/oksyd/spotlit</url>
   <url type="bugtracker">https://github.com/oksyd/spotlit/issues</url>
   <releases>
+    <release version="0.1.16" date="2026-12-19">
+      <url>https://github.com/oksyd/spotlit/releases/tag/0.1.16</url>
+    </release>
     <release version="0.1.15" date="2026-12-18">
       <url>https://github.com/oksyd/spotlit/releases/tag/0.1.15</url>
     </release>
