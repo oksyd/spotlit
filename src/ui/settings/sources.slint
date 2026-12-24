@@ -1,0 +1,209 @@
+import { CheckBox, ProgressIndicator } from "std-widgets.slint";
+import { BodyText, Button, Heading, IconButton, Rule, SettingRow, SettingsHint, SettingsSection } from "../foundation.slint";
+import { ArchivePhase, ArchiveStatus, ProviderOption, SourceSetting, SourceStatus } from "../models.slint";
+import { I18n } from "../i18n.slint";
+import { SpotlitTheme } from "../theme.slint";
+import { ChoiceField, SettingsPageLayout } from "controls.slint";
+
+export component SourcesPage inherits SettingsPageLayout {
+  in property <[ProviderOption]> provider-options;
+  in property <bool> proxy-available;
+  in property <bool> editing-proxy;
+  in property <int> history-days;
+  in property <string> image-quality;
+  in property <ArchiveStatus> archive-status;
+  in property <bool> archive-active;
+  in property <bool> archive-available;
+  callback provider-changed(string, SourceSetting, bool);
+  callback configure-proxy(string);
+  callback history-days-selected(int);
+  callback archive-requested(bool);
+  callback archive-cancelled();
+  callback image-quality-selected(string);
+
+  private property <[SourceSetting]> columns: [SourceSetting.sync, SourceSetting.rotation, SourceSetting.proxy];
+  pure function column-title(setting: SourceSetting) -> string {
+    return setting == SourceSetting.sync ? @tr("Sync locally")
+      : setting == SourceSetting.rotation ? @tr("Rotate") : @tr("Proxy");
+  }
+  pure function column-width(setting: SourceSetting) -> length {
+    return setting == SourceSetting.proxy ? 76px : 92px;
+  }
+  pure function supports(code: string, setting: SourceSetting) -> bool {
+    if setting == SourceSetting.rotation { return true; }
+    if code == "local" { return false; }
+    return setting != SourceSetting.proxy || code != "spotlight";
+  }
+  pure function status-label(source: ProviderOption) -> string {
+    let status = source.status;
+    if status == SourceStatus.syncing { return @tr("Syncing"); }
+    if status == SourceStatus.timeout { return @tr("Timed out"); }
+    if status == SourceStatus.failed { return @tr("Sync failed"); }
+    if status == SourceStatus.no-match && (source.code == "nasa_earth" || source.code == "nasa_apod") {
+      return @tr("No matches in the last {} days", root.history-days);
+    }
+    if status == SourceStatus.no-match { return @tr("No matching wallpapers"); }
+    return "";
+  }
+
+  VerticalLayout {
+    width: root.page-width;
+    HorizontalLayout {
+      height: 30px;
+      padding-left: 8px;
+      Heading {
+        text: @tr("Wallpaper sources");
+        size: 14;
+        dark-theme: root.dark-theme;
+        horizontal-stretch: 1;
+      }
+      for setting in root.columns: HorizontalLayout {
+        width: root.column-width(setting);
+        alignment: center;
+        BodyText {
+          text: root.column-title(setting);
+          dark-theme: root.dark-theme;
+        }
+        if setting == SourceSetting.proxy: IconButton {
+          width: 26px;
+          height: 26px;
+          icon-size: 15px;
+          icon: @image-url("../../../resources/icons/settings.svg");
+          label: @tr("Network proxy");
+          accessible-id: "configure-source-proxy";
+          show-tooltip: false;
+          Tooltip { text: @markdown("\{parent.label}"); }
+          dark-theme: root.dark-theme;
+          quiet: true;
+          enabled: root.controls-enabled && !root.archive-active;
+          clicked => { root.configure-proxy(""); }
+        }
+      }
+    }
+    Rule { dark-theme: root.dark-theme; }
+    for source in root.provider-options: HorizontalLayout {
+      height: 38px;
+      padding-left: 8px;
+      VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        BodyText {
+          text: I18n.provider-name(source.code);
+          font-size: 13px;
+          height: 18px;
+          color: SpotlitTheme.text_primary(root.dark-theme);
+          Tooltip { text: @markdown("\{I18n.provider-name(source.code)}"); }
+        }
+        if source.sync && root.status-label(source) != "": BodyText {
+          accessible-id: "status-" + source.code;
+          text: root.status-label(source);
+          height: 16px;
+          dark-theme: root.dark-theme;
+          color: source.status == SourceStatus.failed || source.status == SourceStatus.timeout
+            ? SpotlitTheme.danger_text(root.dark-theme) : SpotlitTheme.text_secondary(root.dark-theme);
+        }
+      }
+      for setting in root.columns: HorizontalLayout {
+        width: root.column-width(setting);
+        alignment: center;
+        if root.supports(source.code, setting): CheckBox {
+          accessible-id: (setting == SourceSetting.sync ? "sync-" : setting == SourceSetting.rotation ? "rotate-" : "proxy-") + source.code;
+          accessible-label: root.column-title(setting) + ": " + I18n.provider-name(source.code);
+          enabled: root.controls-enabled && (setting == SourceSetting.rotation || !root.archive-active);
+          checked: setting == SourceSetting.sync ? source.sync : setting == SourceSetting.rotation ? source.rotate : source.proxy;
+          toggled => {
+            if setting == SourceSetting.proxy && self.checked && !root.proxy-available {
+              self.checked = false;
+              root.configure-proxy(source.code);
+            } else {
+              root.provider-changed(source.code, setting, self.checked);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if !root.editing-proxy: archive := SettingsSection {
+    width: root.page-width;
+    title: @tr("Downloads");
+    context: root.archive-available ? "" : @tr("No online sources");
+    dark-theme: root.dark-theme;
+    private property <ArchivePhase> phase: root.archive-status.phase;
+
+    SettingRow {
+      label: @tr("Download quality");
+      dark-theme: root.dark-theme;
+
+      ChoiceField {
+        accessible-id: "image-quality";
+        accessible-label: @tr("Download quality");
+        enabled: root.controls-enabled && !root.archive-active;
+        model: [@tr("Match display"), "1080p", @tr("UHD 4K or higher")];
+        current-index: root.image-quality == "uhd" ? 2 : root.image-quality == "full_hd" ? 1 : 0;
+        selected => {
+          root.image-quality-selected(self.current-index == 2 ? "uhd" : self.current-index == 1 ? "full_hd" : "auto");
+        }
+      }
+    }
+    SettingRow {
+      label: @tr("Look back");
+      dark-theme: root.dark-theme;
+      ChoiceField {
+        accessible-id: "history-days";
+        accessible-label: @tr("Look back");
+        width: 102px;
+        model: [@tr("{} days", 7), @tr("{} days", 30), @tr("{} days", 100)];
+        current-index: root.history-days == 100 ? 2 : root.history-days == 30 ? 1 : 0;
+        enabled: root.controls-enabled && !root.archive-active;
+        selected => { root.history-days-selected(self.current-index == 2 ? 100 : self.current-index == 1 ? 30 : 7); }
+      }
+      if archive.phase == ArchivePhase.ready: IconButton {
+        accessible-id: "archive-discard";
+        label: @tr("Cancel");
+        icon: @image-url("../../../resources/icons/close.svg");
+        width: 32px;
+        height: 32px;
+        enabled: root.controls-enabled;
+        dark-theme: root.dark-theme;
+        clicked => { root.archive-cancelled(); }
+      }
+      Button {
+        width: archive.phase == ArchivePhase.ready ? 130px : 170px;
+        dark-theme: root.dark-theme;
+        enabled: root.controls-enabled && root.archive-available && archive.phase != ArchivePhase.stopping;
+        accessible-id: "archive-action";
+        text: archive.phase == ArchivePhase.ready ? @tr("Download ({})", root.archive-status.total)
+          : archive.phase == ArchivePhase.checking ? @tr("Stop checking")
+          : archive.phase == ArchivePhase.stopping ? @tr("Stopping")
+          : archive.phase == ArchivePhase.running ? @tr("Stop download")
+          : @tr("Find missing wallpapers");
+        assistive-label: self.text;
+        clicked => {
+          if root.archive-active { root.archive-cancelled(); }
+          else { root.archive-requested(archive.phase == ArchivePhase.ready); }
+        }
+      }
+    }
+    if root.archive-active: ProgressIndicator {
+      height: 4px;
+      indeterminate: root.archive-status.total == 0;
+      progress: root.archive-status.processed / max(1, root.archive-status.total);
+      accessible-label: @tr("Download progress");
+    }
+    if archive.phase == ArchivePhase.running || archive.phase == ArchivePhase.stopping || I18n.archive-result(root.archive-status) != "": SettingsHint {
+      dark-theme: root.dark-theme;
+      text: archive.phase == ArchivePhase.running || archive.phase == ArchivePhase.stopping
+        ? @tr("Processed {} of {}", root.archive-status.processed, root.archive-status.total)
+        : I18n.archive-result(root.archive-status);
+    }
+    if root.archive-status.unavailable > 0: SettingsHint {
+      dark-theme: root.dark-theme;
+      text: @tr("Unavailable or unsuitable: {}", root.archive-status.unavailable);
+    }
+    if root.archive-status.limited > 0: SettingsHint {
+      dark-theme: root.dark-theme;
+      text: @tr("Skipped due to the library limit: {}", root.archive-status.limited);
+    }
+  }
+}

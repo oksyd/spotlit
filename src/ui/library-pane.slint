@@ -1,7 +1,8 @@
-import { LineEdit, ProgressIndicator } from "std-widgets.slint";
-import { ActionFocus, ActionSeparator, BodyText, EmptyState, FocusRing, Heading, LibraryHeaderButton, Rule } from "foundation.slint";
-import { FilterTabs, WallpaperList } from "library.slint";
-import { ArchiveStatus, LibraryViewport, WallpaperItem } from "models.slint";
+import { I18n } from "i18n.slint";
+import { ComboBox, LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { ActionFocus, ActionSeparator, BodyText, EmptyState, FocusRing, Heading, LibraryHeaderButton, Rule, SidePanel } from "foundation.slint";
+import { FilterTabs, WallpaperBrowser } from "library.slint";
+import { ArchivePhase, ArchiveStatus, LibraryAnchor, LibraryViewport, WallpaperItem } from "models.slint";
 import { SpotlitTheme } from "theme.slint";
 
 export component LibraryDivider inherits Rectangle {
@@ -34,52 +35,45 @@ export component LibraryDivider inherits Rectangle {
   }
 }
 
-component ArchiveProgress inherits Rectangle {
+component SourceActivity inherits Rectangle {
   in property <ArchiveStatus> status;
+  in property <bool> archive;
   in property <bool> dark-theme;
   in property <bool> enabled;
   callback clicked();
 
-  private property <bool> checking: root.status.phase == "checking";
-  private property <bool> stopping: root.status.phase == "stopping";
-  private property <string> summary: root.checking ? @tr("Checking archive") : root.stopping ? @tr("Stopping")
+  private property <bool> checking: root.status.phase == ArchivePhase.checking;
+  private property <bool> stopping: root.status.phase == ArchivePhase.stopping;
+  private property <bool> ready: root.status.phase == ArchivePhase.ready;
+  private property <string> summary: !root.archive ? @tr("Syncing") : root.ready ? @tr("Download ({})", root.status.total)
+    : root.checking ? @tr("Checking archive") : root.stopping ? @tr("Stopping")
     : @tr("Processed {} of {}", root.status.processed, root.status.total);
   accessible-role: button;
-  accessible-id: "archive-progress";
+  accessible-id: root.archive ? "archive-progress" : "sync-progress";
   accessible-enabled: root.enabled;
-  accessible-label: @tr("Bing wallpapers") + ": " + root.summary;
+  accessible-label: @tr("Downloads") + ": " + root.summary;
   accessible-action-default => { if root.enabled { root.clicked(); } }
   Tooltip { text: @markdown("\{root.summary}"); }
 
   border-radius: 5px;
   background: hit.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.clear();
-  VerticalLayout {
-    padding-top: 2px;
-    padding-bottom: 4px;
-    padding-left: 6px;
-    padding-right: 6px;
-    spacing: 3px;
-    HorizontalLayout {
-      alignment: center;
-      spacing: 4px;
-      Image {
-        source: @image-url("../../resources/icons/export.svg");
-        width: 14px;
-        height: 14px;
-        colorize: SpotlitTheme.text_secondary(root.dark-theme);
-      }
-      BodyText {
-        text: root.checking ? @tr("Checking") : root.stopping ? @tr("Stopping")
-          : root.status.processed + " / " + root.status.total;
-        horizontal-stretch: 0;
-        dark-theme: root.dark-theme;
-      }
-    }
-    ProgressIndicator {
-      height: 3px;
-      indeterminate: root.checking;
-      progress: root.status.processed / max(1, root.status.total);
-    }
+  BodyText {
+    x: 0px;
+    y: 0px;
+    height: 16px;
+    width: parent.width;
+    text: root.checking ? @tr("Checking") : root.status.phase == ArchivePhase.running
+      ? root.status.processed + " / " + root.status.total : root.summary;
+    dark-theme: root.dark-theme;
+    color: SpotlitTheme.text_feedback(root.dark-theme);
+  }
+  if !root.ready: ProgressIndicator {
+    x: 0px;
+    y: parent.height - self.height;
+    height: 3px;
+    width: parent.width;
+    indeterminate: !root.archive || root.checking || root.status.total == 0;
+    progress: root.status.processed / max(1, root.status.total);
   }
   hit := TouchArea {
     enabled: root.enabled;
@@ -94,10 +88,9 @@ component ArchiveProgress inherits Rectangle {
   if keyboard.has-focus: FocusRing { dark-theme: root.dark-theme; }
 }
 
-export component LibraryPane inherits Rectangle {
+export component LibraryPane inherits SidePanel {
   in property <[WallpaperItem]> library-items;
   in property <bool> enabled;
-  in property <bool> dark-theme;
   in property <bool> favorites-only-enabled;
   in property <bool> library-commandable;
   in property <bool> library-filter-commandable;
@@ -109,8 +102,13 @@ export component LibraryPane inherits Rectangle {
   in property <bool> import-pending;
   in property <bool> can-favorite;
   in property <bool> has-active-wallpaper;
-  in property <string> library-summary;
-  in property <string> favorite-summary;
+  in property <[string]> source-labels;
+  in-out property <int> source-index;
+  out property <bool> source-focused: source-choice.has-focus;
+  in property <bool> sources-syncing;
+  private property <bool> show-archive: root.archive-active || root.archive-status.phase == ArchivePhase.ready;
+  private property <bool> show-activity: root.show-archive || root.sources-syncing;
+  private property <bool> show-sources: root.source-labels.length > 2;
   in property <string> selected-id;
   in property <string> daily-id;
   in property <string> last-applied-id;
@@ -122,30 +120,63 @@ export component LibraryPane inherits Rectangle {
   out property <string> search-query;
   private property <int> search-cursor: -1;
   private property <int> search-index: min(root.search-cursor, root.library-items.length - 1);
-  private property <length> browse-offset;
+  private property <bool> grid;
+  private property <LibraryAnchor> browse-anchor;
+  private property <string> browse-selection;
+  private property <bool> filtered: root.favorites-only-enabled || root.source-index > 0;
   private property <bool> has-visible-wallpapers: root.library-items.length > 0;
   callback request-refresh();
   callback request-import();
   callback open-settings();
   callback open-archive();
   callback focus-main-workspace();
-  callback select-library-filter(bool);
+  callback index-of(string) -> int;
+  callback select-library-filter(bool, int);
+  function change-filter(favorites: bool, source: int) {
+    if !root.library-filter-commandable { return; }
+    root.browse-anchor = {};
+    root.search-cursor = -1;
+    browser.content-y = 0px;
+    root.select-library-filter(favorites, source);
+  }
+  function reset-filters() {
+    if root.search-open { root.close-search(); }
+    root.change-filter(false, 0);
+  }
   callback select-wallpaper(WallpaperItem);
+  callback preview-requested();
+  callback menu-requested(WallpaperItem, Point);
   callback request-favorite-toggle(string, bool);
   callback viewport-reported(LibraryViewport);
 
   private property <length> panel-padding: 12px;
   private property <length> library-section-spacing: 10px;
   private property <length> library-header-height: 40px;
-  private property <length> library-header-tool-size: root.width < 330px ? 30px : 36px;
-  private property <length> library-header-tool-gap: root.width < 330px ? 5px : 8px;
-  private property <length> library-header-tools-width: root.library-header-tool-size * 4 + root.library-header-tool-gap * 4 + 1px;
+  private property <length> tool-size: root.width < 330px ? 30px : 34px;
   private property <length> library-filter-height: 32px;
-  out property <int> columns: max(1, floor((root.width - 2 * root.panel-padding) / 340px));
-  out property <int> page-navigation-step: root.columns * max(1, floor((library-list.visible-height - library-list.content-y) / library-list.row-height) - ceil(-library-list.content-y / library-list.row-height));
+  out property <int> columns: browser.columns;
+  out property <int> page-navigation-step: browser.page-step;
 
   public function reveal-library-row(index: int) {
-    library-list.reveal(index);
+    browser.reveal(index);
+  }
+  public function anchor() -> LibraryAnchor { return browser.anchor(); }
+  public function restore(anchor: LibraryAnchor) {
+    browser.restore(anchor);
+    if anchor.candidate != "" {
+      root.search-cursor = root.index-of(anchor.candidate);
+      browser.reveal(root.search-cursor);
+    }
+  }
+
+  public function locate-selection() {
+    let index = root.index-of(root.selected-id);
+    if index < 0 && root.search-query != "" {
+      root.close-search();
+      browser.reveal(root.index-of(root.selected-id));
+    } else {
+      browser.reveal(index);
+    }
   }
   public function move-search-cursor(delta: int) {
     if !root.has-visible-wallpapers { return; }
@@ -155,26 +186,38 @@ export component LibraryPane inherits Rectangle {
     root.reveal-library-row(root.search-cursor);
   }
   public function open-search() {
-    if !root.search-open {
-      root.browse-offset = library-list.content-y * root.columns;
-      root.search-open = true;
-    }
+    root.search-open = true;
     search-field.focus();
+    search-field.select-all();
+  }
+  function edit-query(query: string) {
+    if query == root.search-query { return; }
+    // Capture before filtering replaces the model and clamps the scroll position.
+    if root.search-query == "" {
+      root.browse-anchor = browser.anchor();
+      root.browse-selection = root.selected-id;
+    }
+    root.search-query = query;
+    root.search-cursor = -1;
+    if query != "" {
+      browser.content-y = 0px;
+    } else {
+      browser.restore(root.browse-anchor);
+      if root.selected-id != root.browse-selection {
+        browser.reveal(root.index-of(root.selected-id));
+      }
+    }
+  }
+  function clear-search() {
+    search-field.text = "";
+    root.edit-query("");
   }
   public function close-search() {
     root.search-open = false;
-    root.search-query = "";
     root.search-cursor = -1;
-    library-list.content-y = root.browse-offset / root.columns;
+    root.clear-search();
     root.focus-main-workspace();
   }
-
-  horizontal-stretch: 0;
-  border-radius: 8px;
-  border-width: 1px;
-  border-color: SpotlitTheme.border_subtle(root.dark-theme);
-  background: SpotlitTheme.surface(root.dark-theme);
-  clip: true;
 
   VerticalLayout {
     width: parent.width;
@@ -183,10 +226,11 @@ export component LibraryPane inherits Rectangle {
     spacing: root.library-section-spacing;
 
     header := Rectangle {
+      private property <bool> inline-filters: self.width >= 680px;
       private property <length> row-gap: root.library-filter-height + root.library-section-spacing;
-      private property <length> progress-width: 128px;
-      private property <bool> inline-search: filters.width >= tabs.width + self.progress-width + 208px;
-      height: root.library-header-height + (root.columns > 1 ? 0px : self.row-gap)
+      private property <length> filter-width: tabs.width + (root.show-sources ? source-choice.width + 8px : 0px);
+      private property <bool> inline-search: filters.width >= self.filter-width + 208px;
+      height: root.library-header-height + (header.inline-filters ? 0px : self.row-gap)
         + (root.search-open && !self.inline-search ? self.row-gap : 0px);
 
       HorizontalLayout {
@@ -196,115 +240,114 @@ export component LibraryPane inherits Rectangle {
         spacing: 8px;
 
         VerticalLayout {
-          spacing: 2px;
+          spacing: 0px;
           horizontal-stretch: 1;
 
           Heading {
             text: @tr("Library");
             dark-theme: root.dark-theme;
             size: 18;
-            height: 22px;
+            height: 20px;
           }
 
-          BodyText {
-            text: root.search-open && root.search-query != "" ? @tr("{n} match" | "{n} matches" % root.library-items.length)
-              : root.favorites-only-enabled ? root.favorite-summary : root.library-summary;
+          if !root.show-activity: BodyText {
+            text: root.search-query != "" ? @tr("{n} match" | "{n} matches" % root.library-items.length)
+              : root.favorites-only-enabled ? I18n.favorite-count(root.library-items.length) : I18n.wallpaper-count(root.library-items.length);
             dark-theme: root.dark-theme;
-            height: 16px;
+            height: 20px;
+          }
+          if root.show-activity: SourceActivity {
+            height: 20px;
+            enabled: root.settings-openable;
+            archive: root.show-archive;
+            status: root.archive-status;
+            dark-theme: root.dark-theme;
+            clicked => { root.open-archive(); }
           }
         }
 
-        if root.columns > 1: Rectangle {
+        if header.inline-filters: Rectangle {
           width: filters.width;
         }
 
-        Rectangle {
-          width: root.library-header-tools-width;
-          height: root.library-header-height;
-          horizontal-stretch: 0;
-          background: SpotlitTheme.clear();
+        tools := HorizontalLayout {
+          width: self.preferred-width;
+          height: root.tool-size;
+          y: (parent.height - self.height) / 2;
+          spacing: root.width < 330px ? 3px : 4px;
 
-          HorizontalLayout {
-            y: (parent.height - root.library-header-tool-size) / 2;
-            height: root.library-header-tool-size;
-            spacing: root.library-header-tool-gap;
-
-            LibraryHeaderButton {
-              accessible-id: "search-toggle";
-              icon: @image-url("../../resources/icons/search.svg");
-              checkable: true;
-              selected: root.search-open;
-              label: root.search-open ? @tr("Close search") : @tr("Search wallpapers");
-              Tooltip { text: @markdown("\{parent.label}"); }
-              enabled: root.enabled;
-              dark-theme: root.dark-theme;
-              width: root.library-header-tool-size;
-              height: root.library-header-tool-size;
-              clicked => {
-                if root.search-open { root.close-search(); } else { root.open-search(); }
-              }
+          LibraryHeaderButton {
+            accessible-id: "search-toggle";
+            icon: @image-url("../../resources/icons/search.svg");
+            checkable: true;
+            selected: root.search-open;
+            label: root.search-open ? @tr("Close search") : @tr("Search wallpapers");
+            enabled: root.enabled;
+            dark-theme: root.dark-theme;
+            size: root.tool-size;
+            clicked => {
+              if root.search-open { root.close-search(); } else { root.open-search(); }
             }
+          }
 
-            LibraryHeaderButton {
-              icon: @image-url("../../resources/icons/refresh.svg");
-              label: @tr("Refresh Library");
-              tooltip: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
-              tooltip-width: root.refresh-pending ? 78px : 62px;
-              enabled: root.library-commandable;
-              busy: root.refresh-pending;
-              dark-theme: root.dark-theme;
-              width: root.library-header-tool-size;
-              height: root.library-header-tool-size;
-              clicked => {
-                root.request-refresh();
-              }
+          LibraryHeaderButton {
+            accessible-id: "library-view";
+            icon: root.grid ? @image-url("../../resources/icons/list.svg") : @image-url("../../resources/icons/layout-grid.svg");
+            label: root.grid ? @tr("Switch to list view") : @tr("Switch to grid view");
+            enabled: root.enabled;
+            dark-theme: root.dark-theme;
+            size: root.tool-size;
+            clicked => {
+              root.grid = !root.grid;
+              if root.search-open { search-field.focus(); } else { root.focus-main-workspace(); }
             }
+          }
 
-            LibraryHeaderButton {
-              icon: @image-url("../../resources/icons/import.svg");
-              label: @tr("Import Wallpaper");
-              tooltip: root.import-pending ? @tr("Opening") : @tr("Import");
-              tooltip-width: root.import-pending ? 62px : 56px;
-              enabled: root.library-commandable;
-              busy: root.import-pending;
-              dark-theme: root.dark-theme;
-              width: root.library-header-tool-size;
-              height: root.library-header-tool-size;
-              clicked => {
-                root.request-import();
-              }
-            }
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/refresh.svg");
+            label: @tr("Refresh Library");
+            tooltip: root.refresh-pending ? @tr("Refreshing") : self.label;
+            enabled: root.library-commandable;
+            busy: root.refresh-pending;
+            dark-theme: root.dark-theme;
+            size: root.tool-size;
+            clicked => { root.request-refresh(); }
+          }
 
-            ActionSeparator {
-              height: root.library-header-tool-size;
-              line-height: 20px;
-              dark-theme: root.dark-theme;
-            }
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/import.svg");
+            label: @tr("Import Wallpaper");
+            tooltip: root.import-pending ? @tr("Opening") : self.label;
+            enabled: root.library-commandable;
+            busy: root.import-pending;
+            dark-theme: root.dark-theme;
+            size: root.tool-size;
+            clicked => { root.request-import(); }
+          }
 
-            LibraryHeaderButton {
-              icon: @image-url("../../resources/icons/settings.svg");
-              label: @tr("Settings");
-              tooltip: @tr("Settings");
-              tooltip-width: 64px;
-              tooltip-align-end: true;
-              enabled: root.settings-openable;
-              busy: root.settings-busy;
-              clickable-while-busy: true;
-              dark-theme: root.dark-theme;
-              width: root.library-header-tool-size;
-              height: root.library-header-tool-size;
-              clicked => {
-                root.open-settings();
-              }
-            }
+          ActionSeparator {
+            height: root.tool-size;
+            line-height: 20px;
+            dark-theme: root.dark-theme;
+          }
+
+          LibraryHeaderButton {
+            icon: @image-url("../../resources/icons/settings.svg");
+            label: @tr("Settings");
+            enabled: root.settings-openable;
+            busy: root.settings-busy;
+            clickable-while-busy: true;
+            dark-theme: root.dark-theme;
+            size: root.tool-size;
+            clicked => { root.open-settings(); }
           }
         }
       }
 
       filters := Rectangle {
-        x: root.columns > 1 ? 164px : 0px;
-        y: root.columns > 1 ? (root.library-header-height - self.height) / 2 : root.library-header-height + root.library-section-spacing;
-        width: root.columns > 1 ? parent.width - self.x - root.library-header-tools-width - 8px : parent.width;
+        x: header.inline-filters ? 164px : 0px;
+        y: header.inline-filters ? (root.library-header-height - self.height) / 2 : root.library-header-height + root.library-section-spacing;
+        width: header.inline-filters ? parent.width - self.x - tools.width - 8px : parent.width;
         height: root.library-filter-height;
         tabs := FilterTabs {
           x: 0px;
@@ -312,44 +355,39 @@ export component LibraryPane inherits Rectangle {
           favorites-only: root.favorites-only-enabled;
           enabled: root.library-filter-commandable;
           dark-theme: root.dark-theme;
+          width: root.show-sources ? min(178px, parent.width - 128px) : 178px;
           changed(favorites-only) => {
-            root.select-library-filter(favorites-only);
-            if root.search-open {
-              root.browse-offset = 0px;
-              root.search-cursor = -1;
-              library-list.content-y = 0px;
-              search-field.focus();
-            }
+            root.change-filter(favorites-only, root.source-index);
+            if root.search-open { search-field.focus(); } else { root.focus-main-workspace(); }
           }
         }
-        if root.archive-active: ArchiveProgress {
-          x: parent.width - self.width;
+        source-choice := ComboBox {
+          accessible-id: "library-source";
+          accessible-label: @tr("Wallpaper sources");
+          visible: root.show-sources;
+          enabled: self.visible && root.library-filter-commandable;
+          x: tabs.width + 8px;
           y: 0px;
-          width: min(header.progress-width, parent.width - tabs.width - 8px);
+          width: min(160px, parent.width - self.x);
           height: root.library-filter-height;
-          enabled: root.settings-openable;
-          status: root.archive-status;
-          dark-theme: root.dark-theme;
-          clicked => { root.open-archive(); }
+          model: root.source-labels;
+          current-index <=> root.source-index;
+          selected => { root.change-filter(root.favorites-only-enabled, self.current-index); }
         }
       }
       search-field := LineEdit {
         accessible-id: "library-search";
         visible: root.search-open;
         enabled: root.search-open && root.enabled;
-        x: parent.inline-search ? filters.x + tabs.width + 12px : 0px;
+        x: parent.inline-search ? filters.x + parent.filter-width + 12px : 0px;
         y: parent.inline-search ? filters.y : parent.height - self.height;
         width: parent.inline-search
-          ? filters.width - tabs.width - 12px - (root.archive-active ? parent.progress-width + 8px : 0px)
+          ? filters.width - parent.filter-width - 12px
           : parent.width;
         height: root.library-filter-height;
         placeholder-text: root.favorites-only-enabled ? @tr("Search favorites") : @tr("Search wallpapers");
         accessible-label: self.placeholder-text;
-        text <=> root.search-query;
-        edited => {
-          root.search-cursor = -1;
-          library-list.content-y = 0px;
-        }
+        edited(query) => { root.edit-query(query); }
         accepted => {
           if root.has-visible-wallpapers {
             let index = max(0, root.search-index);
@@ -371,10 +409,11 @@ export component LibraryPane inherits Rectangle {
     Rectangle {
       vertical-stretch: 1;
 
-      library-list := WallpaperList {
+      browser := WallpaperBrowser {
         visible: root.has-visible-wallpapers;
         items: root.library-items;
-        columns: root.columns;
+        grid: root.grid;
+        index-of(id) => { return root.index-of(id); }
         highlighted-index: root.search-open && root.search-focused ? root.search-index : -1;
         viewport-reported(rows) => { root.viewport-reported(rows); }
         assistive-label: root.favorites-only-enabled ? @tr("Favorite Wallpapers") : @tr("All Wallpapers");
@@ -392,13 +431,16 @@ export component LibraryPane inherits Rectangle {
         selected(item) => {
           root.search-cursor = -1;
           root.select-wallpaper(item);
+          root.focus-main-workspace();
         }
+        preview-requested => { root.preview-requested(); }
+        menu-requested(item, point) => { root.menu-requested(item, point); }
         favorite-toggled(id, favorite) => {
           root.request-favorite-toggle(id, favorite);
         }
       }
 
-      if !root.search-open && !root.favorites-only-enabled && root.has-active-wallpaper && !root.has-visible-wallpapers: EmptyState {
+      if root.search-query == "" && !root.filtered && root.has-active-wallpaper && !root.has-visible-wallpapers: EmptyState {
         title: @tr("No Wallpapers");
         body: "";
         primary-action-text: root.refresh-pending ? @tr("Refreshing") : @tr("Refresh");
@@ -419,23 +461,27 @@ export component LibraryPane inherits Rectangle {
         }
       }
 
-      if !root.search-open && root.favorites-only-enabled && !root.has-visible-wallpapers: EmptyState {
-        title: @tr("No Favorites");
-        body: "";
-        primary-action-text: @tr("Show All");
-        primary-action-enabled: root.library-filter-commandable;
-        dark-theme: root.dark-theme;
-        content-height: 66px;
-        width: parent.width;
-        height: parent.height;
-        primary-action-clicked => {
-          root.select-library-filter(false);
-        }
-      }
-
-      if root.search-open && !root.has-visible-wallpapers: EmptyState {
+      if (root.search-query != "" || root.filtered) && !root.has-visible-wallpapers: EmptyState {
         accessible-id: "search-empty";
-        title: @tr("No matching wallpapers");
+        private property <bool> searching: root.search-query != "";
+        title: !self.searching && root.source-index == 0 ? @tr("No Favorites") : @tr("No matching wallpapers");
+        primary-action-id: self.searching ? "clear-search" : "reset-filters";
+        primary-action-text: self.searching ? @tr("Clear search") : @tr("Show All");
+        primary-action-enabled: self.searching ? root.enabled : root.library-filter-commandable;
+        secondary-action-id: "reset-filters";
+        secondary-action-text: self.searching && root.filtered ? @tr("Show All") : "";
+        secondary-action-enabled: root.library-filter-commandable;
+        action-button-width: 116px;
+        content-height: 66px;
+        primary-action-clicked => {
+          if self.searching {
+            root.clear-search();
+            search-field.focus();
+          } else {
+            root.reset-filters();
+          }
+        }
+        secondary-action-clicked => { root.reset-filters(); }
         dark-theme: root.dark-theme;
         width: parent.width;
         height: parent.height;

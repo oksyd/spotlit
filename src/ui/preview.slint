@@ -1,10 +1,20 @@
-import { ScrollView } from "std-widgets.slint";
-import { ActionSeparator, BodyText, Button, EmptyState, FavoriteButton, Heading, PreviewToolButton, PrimaryActionButton, RemovalConfirmation } from "foundation.slint";
-import { PreviewContent, LockScreenState } from "models.slint";
+import { BodyText, EmptyState, FavoriteButton, Heading, PreviewToolButton, PrimaryActionButton } from "foundation.slint";
+import { GalleryPosition, PreviewFrame, WallpaperItem, LockScreenState } from "models.slint";
+import { PhotoViewer } from "viewer.slint";
 import { SpotlitTheme } from "theme.slint";
 
 export component PreviewPane inherits Rectangle {
-  in property <PreviewContent> content;
+  in property <WallpaperItem> content;
+  in property <PreviewFrame> frame;
+  in property <bool> expanded;
+  in property <GalleryPosition> position;
+  in property <string> viewer-feedback;
+  public function viewer-key(event: KeyEvent) -> EventResult { return viewer.handle-key(event); }
+  callback viewer-toggled();
+  callback menu-requested(WallpaperItem, Point);
+  callback navigate(int);
+  out property <string> source-path: viewer.source-path;
+  out property <bool> can-expand: viewer.can-expand;
   in property <LockScreenState> lock-screen-state;
   in property <bool> dark-theme;
   in property <bool> has-wallpaper;
@@ -17,12 +27,9 @@ export component PreviewPane inherits Rectangle {
   in property <bool> can-toggle-details;
   in property <bool> can-manage;
   in property <bool> can-return;
-  in property <bool> can-open-info;
   in property <bool> can-favorite;
   in property <bool> favorite-busy;
   in property <bool> applying;
-  in property <bool> confirming-remove;
-  in property <string> pending-action;
   in property <bool> library-commandable;
   in property <bool> refresh-pending;
   in property <bool> import-pending;
@@ -34,13 +41,6 @@ export component PreviewPane inherits Rectangle {
   callback details-toggled();
   callback favorite-toggled(bool);
   callback primary-requested();
-  callback info-requested();
-  callback reveal-requested();
-  callback export-requested();
-  callback remove-cancelled();
-  callback remove-requested();
-  callback remove-confirmed();
-
   pure function primary-label() -> string {
     if root.applying { return @tr("Applying"); }
     if root.lock-screen-state == LockScreenState.not-installed { return @tr("Set up lock screen"); }
@@ -61,22 +61,15 @@ export component PreviewPane inherits Rectangle {
   private property <string> photo-info: root.content.caption
     + (root.content.caption != "" && root.content.credit != "" ? "\n" : "")
     + root.content.credit
-    + (root.content.description != "" ? "\n\n" + root.content.description : "");
+    + (root.content.description != "" ? (root.content.caption != "" || root.content.credit != "" ? "\n\n" : "") + root.content.description : "");
   private property <length> status-space: 22px;
-  private property <length> details-action-gap: 8px;
-  private property <length> danger-action-width: 132px;
-
   min-width: root.minimum-pane-width;
   horizontal-stretch: 1;
-  private property <bool> has-image-size: root.content.ready && root.content.image.width > 0 && root.content.image.height > 0;
-  private property <float> ratio: self.has-image-size ? root.content.image.width / root.content.image.height : 1;
   // Only the image fits its aspect ratio. The controls stay put across selections and loads.
   private property <bool> stacked: self.width < 640px;
-  private property <length> photo-budget: self.height - (root.has-wallpaper
+  private property <length> photo-budget: root.expanded ? self.height : self.height - (root.has-wallpaper
     ? root.summary-space + (self.stacked ? root.preview-tool-height : 0px)
     : root.panel-spacing + root.status-space);
-  private property <length> fitted-height: self.has-image-size ? min(self.photo-budget, self.width / self.ratio) : self.photo-budget;
-  private property <length> fitted-width: self.has-image-size ? min(self.width, self.photo-budget * self.ratio) : self.width;
 
   Rectangle {
     x: 0px;
@@ -89,76 +82,23 @@ export component PreviewPane inherits Rectangle {
       width: parent.width;
       height: root.photo-budget;
 
-      Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: root.fitted-width;
-        height: root.fitted-height;
-        border-radius: 7px;
-        border-width: 1px;
-        border-color: SpotlitTheme.border_subtle(root.dark-theme);
-        background: SpotlitTheme.surface_sunken(root.dark-theme);
-        clip: true;
-
-        Image {
-          visible: root.content.ready;
-          source: root.content.image;
-          image-fit: contain;
-          width: parent.width;
-          height: parent.height;
-          accessible-role: AccessibleRole.image;
-          accessible-id: "preview-image";
-          accessible-label: root.has-selection ? @tr("Selected Wallpaper Preview") : @tr("Current Wallpaper Preview");
-          accessible-description: root.photo-info;
-        }
-      }
-
-      if root.has-wallpaper && !root.content.ready && !root.content.failed: Rectangle {
-        width: parent.width;
-        height: parent.height;
-        background: SpotlitTheme.clear();
-        accessible-role: AccessibleRole.groupbox;
-        accessible-label: root.content.loading-text;
-        accessible-description: root.content.title;
-
-        BodyText {
-          width: parent.width;
-          height: parent.height;
-          text: root.content.loading-text;
-          dark-theme: root.dark-theme;
-          horizontal-alignment: center;
-        }
-      }
-
-      if root.has-wallpaper && root.content.failed && !root.details-open: Rectangle {
-        y: root.content.ready && root.fitted-height > self.height + 24px
-          ? (parent.height + root.fitted-height) / 2 - self.height - 12px
-          : (parent.height - self.height) / 2;
-        width: min(388px, parent.width - 24px);
-        height: 48px;
-        border-radius: 6px;
-        background: root.content.ready ? SpotlitTheme.surface(root.dark-theme) : SpotlitTheme.clear();
-        HorizontalLayout {
-          padding: 8px;
-          padding-left: 14px;
-          spacing: 8px;
-          BodyText {
-            accessible-id: "preview-error";
-            accessible-role: text;
-            text: root.content.ready ? @tr("Only the thumbnail is available.") : @tr("Could not load preview.");
-            dark-theme: root.dark-theme;
-            wrap: word-wrap;
-          }
-          Button {
-            accessible-id: "preview-retry";
-            icon: @image-url("../../resources/icons/refresh.svg");
-            text: @tr("Retry");
-            width: 128px;
-            enabled: root.can-toggle-details;
-            dark-theme: root.dark-theme;
-            clicked => { root.retry-requested(); }
-          }
-        }
+      viewer := PhotoViewer {
+        item: root.content;
+        decoded: root.frame;
+        expanded: root.expanded;
+        enabled: root.can-toggle-details;
+        dark-theme: root.dark-theme;
+        label: root.has-selection ? @tr("Selected Wallpaper Preview") : @tr("Current Wallpaper Preview");
+        description: root.photo-info;
+        feedback: root.viewer-feedback;
+        position: root.position;
+        can-favorite: root.can-favorite;
+        favorite-busy: root.favorite-busy;
+        toggled => { root.viewer-toggled(); }
+        menu-requested(item, point) => { root.menu-requested(item, point); }
+        retry-requested => { root.retry-requested(); }
+        navigate(delta) => { root.navigate(delta); }
+        favorite-toggled(value) => { root.favorite-toggled(value); }
       }
 
       if !root.has-wallpaper: EmptyState {
@@ -181,6 +121,7 @@ export component PreviewPane inherits Rectangle {
     }
 
     summary := Rectangle {
+      visible: !root.expanded;
       y: root.photo-budget + root.panel-spacing;
       width: parent.width;
       height: self.content-height + (root.preview-status != "" ? root.status-space : 0px);
@@ -243,6 +184,7 @@ export component PreviewPane inherits Rectangle {
         spacing: root.wallpaper-actions-gap;
 
         if root.has-selection: PreviewToolButton {
+          accessible-id: "preview-current";
           icon: @image-url("../../resources/icons/current.svg");
           label: root.daily ? @tr("Show daily wallpaper") : @tr("Show Latest Wallpaper");
           tooltip: root.daily ? @tr("Daily") : @tr("Latest");
@@ -255,12 +197,22 @@ export component PreviewPane inherits Rectangle {
         }
 
         PreviewToolButton {
-          accessible-id: "preview-more";
-          icon: @image-url("../../resources/icons/ellipsis.svg");
-          label: root.details-open ? @tr("Hide Wallpaper Details") : @tr("Details and more actions");
-          tooltip: root.details-open ? @tr("Hide") : @tr("More");
+          accessible-id: "preview-expand";
+          icon: @image-url("../../resources/icons/expand.svg");
+          label: @tr("Enlarge preview");
+          tooltip-width: 144px;
+          enabled: root.can-expand;
+          dark-theme: root.dark-theme;
+          clicked => { root.viewer-toggled(); }
+        }
+
+        PreviewToolButton {
+          accessible-id: "preview-details";
+          icon: @image-url("../../resources/icons/info.svg");
+          label: root.details-open ? @tr("Hide Wallpaper Details") : @tr("Wallpaper Details");
+          tooltip: @tr("Details");
           show-tooltip: !root.details-open;
-          tooltip-width: 68px;
+          tooltip-width: 80px;
           enabled: root.can-toggle-details;
           selected: root.details-open;
           checkable: true;
@@ -273,7 +225,6 @@ export component PreviewPane inherits Rectangle {
           enabled: root.can-favorite;
           busy: root.favorite-busy;
           dark-theme: root.dark-theme;
-          tooltip-above: true;
           toggled(favorite) => {
             root.favorite-toggled(favorite);
           }
@@ -306,154 +257,5 @@ export component PreviewPane inherits Rectangle {
         dark-theme: root.dark-theme;
       }
     }
-
-    if root.details-open: TouchArea {
-      width: parent.width;
-      height: parent.height;
-      clicked => { root.details-toggled(); }
-    }
-
-    if root.details-open: Rectangle {
-      x: parent.width - self.width - 8px;
-      y: root.photo-budget - self.height - 8px;
-      width: min(464px, parent.width - 16px);
-      height: root.confirming-remove ? 112px : min(root.photo-budget - 16px, min(188px, metadata.height) + root.preview-tool-height + 36px);
-      border-radius: 8px;
-      border-width: 1px;
-      border-color: SpotlitTheme.border_muted(root.dark-theme);
-      background: SpotlitTheme.surface(root.dark-theme);
-      drop-shadow-blur: 12px;
-      drop-shadow-offset-y: 3px;
-      drop-shadow-color: #0003;
-      accessible-role: AccessibleRole.groupbox;
-      accessible-id: "preview-actions";
-      accessible-label: @tr("Wallpaper Details");
-      accessible-description: root.photo-info + ". " + root.content.details + ". " + root.content.path;
-      TouchArea { clicked => {} }
-
-      if root.confirming-remove: RemovalConfirmation {
-        x: 14px;
-        y: 10px;
-        width: parent.width - 28px;
-        height: 88px;
-        id-prefix: "preview-remove";
-        question: root.content.favorite ? @tr("Remove this wallpaper and its favorite copy?") : @tr("Remove this wallpaper?");
-        subject: root.content.title;
-        confirm-label: @tr("Remove");
-        cancel-width: root.danger-action-width;
-        enabled: root.can-manage;
-        dark-theme: root.dark-theme;
-        cancelled => { root.remove-cancelled(); }
-        confirmed => { root.remove-confirmed(); }
-      }
-
-      ScrollView {
-        visible: !root.confirming-remove;
-        x: 14px;
-        y: 12px;
-        width: parent.width - 28px;
-        height: parent.height - root.preview-tool-height - 36px;
-        content-width: self.width;
-        content-height: metadata.height;
-
-        metadata := VerticalLayout {
-          width: parent.width - 14px;
-          height: self.preferred-height;
-          spacing: 6px;
-
-          if root.photo-info != "": BodyText {
-            accessible-role: text;
-            accessible-id: "preview-full-caption";
-            text: root.photo-info;
-            font-size: 14px;
-            vertical-alignment: top;
-            wrap: word-wrap;
-            overflow: clip;
-            height: self.preferred-height;
-            dark-theme: root.dark-theme;
-          }
-          if root.content.details != "": BodyText {
-            text: root.content.details;
-            font-weight: 600;
-            wrap: word-wrap;
-            height: self.preferred-height;
-            dark-theme: root.dark-theme;
-          }
-          if root.content.path != "": BodyText {
-            text: root.content.path;
-            wrap: word-wrap;
-            height: self.preferred-height;
-            dark-theme: root.dark-theme;
-          }
-        }
-      }
-      if !root.confirming-remove: HorizontalLayout {
-        x: 14px;
-        y: parent.height - self.height - 12px;
-        width: parent.width - 28px;
-        height: root.preview-tool-height;
-        spacing: root.details-action-gap;
-        PreviewToolButton {
-          icon: @image-url("../../resources/icons/external-link.svg");
-          label: @tr("Open Wallpaper Info");
-          tooltip: @tr("Web");
-          tooltip-width: 42px;
-          enabled: root.can-open-info;
-          busy: root.pending-action == "web";
-          dark-theme: root.dark-theme;
-          clicked => {
-            root.info-requested();
-          }
-        }
-
-        PreviewToolButton {
-          icon: @image-url("../../resources/icons/reveal.svg");
-          accessible-id: "preview-reveal";
-          label: @tr("Reveal Wallpaper File");
-          tooltip: @tr("Reveal");
-          tooltip-width: 56px;
-          enabled: root.can-manage;
-          busy: root.pending-action == "reveal";
-          dark-theme: root.dark-theme;
-          clicked => {
-            root.reveal-requested();
-          }
-        }
-
-        PreviewToolButton {
-          icon: @image-url("../../resources/icons/export.svg");
-          accessible-id: "preview-export";
-          label: @tr("Export Wallpaper");
-          tooltip: @tr("Export");
-          tooltip-width: 56px;
-          enabled: root.can-manage;
-          busy: root.pending-action == "export";
-          dark-theme: root.dark-theme;
-          clicked => {
-            root.export-requested();
-          }
-        }
-
-        Rectangle { horizontal-stretch: 1; }
-        ActionSeparator {
-          height: root.preview-tool-height;
-          dark-theme: root.dark-theme;
-        }
-
-        Button {
-          accessible-id: "preview-remove";
-          text: @tr("Remove");
-          assistive-label: @tr("Remove Wallpaper");
-          enabled: root.can-manage;
-          dark-theme: root.dark-theme;
-          width: root.danger-action-width;
-          height: root.preview-tool-height;
-          clicked => {
-            root.remove-requested();
-          }
-        }
-      }
-    }
-
   }
 }

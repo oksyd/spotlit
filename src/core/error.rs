@@ -42,6 +42,9 @@ pub enum SpotlitError {
 
     #[error("platform operation failed: {0}")]
     Platform(String),
+
+    #[error("{0}")]
+    NetworkTimeout(String),
 }
 
 impl SpotlitError {

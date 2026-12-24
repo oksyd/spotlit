@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::core::{
-    AppPaths, DesktopSpotlightCreative, LanguageMode, Result, SpotlightMetadata, SpotlitCore,
-    SpotlitError, WallpaperId, WallpaperSource,
+    AppPaths, ChangeMode, DesktopSpotlightCreative, LanguageMode, Provider, ProviderSetting,
+    Result, SpotlightMetadata, SpotlitCore, SpotlitError, WallpaperId,
 };
 use image::{Rgb, RgbImage};
 
@@ -83,19 +83,21 @@ fn update_proxy_is_persisted_and_invalid_changes_leave_it_intact()
 
     let fixture = test_worker("worker-update-proxy")?;
     let store = ConfigStore::new(fixture._root.join("data/config.json"));
-    let event = fixture.worker.handle(Command::SetUpdateProxy {
+    let event = fixture.worker.handle(Command::SetNetworkProxy {
+        enable_for: None,
         mode: "custom".to_string(),
         url: " http://127.0.0.1:7890 ".to_string(),
     });
     let WorkerEvent::ConfigUpdated(message, settings) = event else {
         panic!("expected proxy settings update");
     };
-    assert_eq!(message, "Update proxy saved");
+    assert_eq!(message, "Network proxy saved");
     assert_eq!(settings.config.update_proxy.mode, UpdateProxyMode::Custom);
     assert_eq!(settings.config.update_proxy.url, " http://127.0.0.1:7890 ");
     assert_eq!(store.load_or_default()?, settings.config);
 
-    let event = fixture.worker.handle(Command::SetUpdateProxy {
+    let event = fixture.worker.handle(Command::SetNetworkProxy {
+        enable_for: None,
         mode: "custom".to_string(),
         url: "socks5://localhost:1080".to_string(),
     });
@@ -109,7 +111,8 @@ fn update_proxy_is_persisted_and_invalid_changes_leave_it_intact()
         ("direct", UpdateProxyMode::Direct),
         ("environment", UpdateProxyMode::Environment),
     ] {
-        let event = fixture.worker.handle(Command::SetUpdateProxy {
+        let event = fixture.worker.handle(Command::SetNetworkProxy {
+            enable_for: None,
             mode: mode.to_string(),
             url: settings.config.update_proxy.url.clone(),
         });
@@ -118,6 +121,111 @@ fn update_proxy_is_persisted_and_invalid_changes_leave_it_intact()
         assert_eq!(saved.update_proxy.mode, expected);
         assert_eq!(saved.update_proxy.url, settings.config.update_proxy.url);
     }
+    Ok(())
+}
+
+#[test]
+fn source_proxy_setup_saves_the_address_and_only_the_requested_provider_together()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::core::ConfigStore;
+    let fixture = test_worker("source-proxy-setup")?;
+    let store = ConfigStore::new(fixture._root.join("data/config.json"));
+    let initial = store.load_or_default()?;
+    let setup = |provider, url: &str| {
+        fixture.worker.handle(Command::SetNetworkProxy {
+            mode: "direct".into(),
+            url: url.into(),
+            enable_for: Some(provider),
+        })
+    };
+    let address = "http://localhost:7890";
+    for (provider, url) in [
+        (Provider::Local, address),
+        (Provider::Spotlight, address),
+        (Provider::Commons, " "),
+        (Provider::Commons, "socks5://localhost:1080"),
+    ] {
+        assert!(matches!(setup(provider, url), WorkerEvent::Failed(_)));
+        assert_eq!(store.load_or_default()?, initial);
+    }
+    let WorkerEvent::ConfigUpdated(_, settings) = setup(Provider::Commons, address) else {
+        panic!("expected source proxy update");
+    };
+    let mut expected = initial;
+    expected.update_proxy.url = address.into();
+    expected.proxy_providers.insert(Provider::Commons);
+    assert_eq!(settings.config, expected);
+    assert_eq!(store.load_or_default()?, expected);
+    Ok(())
+}
+
+#[test]
+fn source_proxy_selection_is_independent_and_survives_restart()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::core::{ConfigStore, UpdateProxyMode};
+    let fixture = test_worker("source-proxy")?;
+    let store = ConfigStore::new(fixture._root.join("data/config.json"));
+    let select = |provider, enabled| {
+        fixture.worker.handle(Command::SetProvider {
+            provider,
+            setting: ProviderSetting::Proxy,
+            enabled,
+        })
+    };
+    let save = |url: &str| {
+        fixture.worker.handle(Command::SetNetworkProxy {
+            enable_for: None,
+            mode: "direct".into(),
+            url: url.into(),
+        })
+    };
+    assert!(matches!(
+        select(Provider::Commons, true),
+        WorkerEvent::Failed(_)
+    ));
+    assert!(matches!(save("not-a-proxy"), WorkerEvent::Failed(_)));
+    assert!(matches!(
+        save("http://localhost:7890"),
+        WorkerEvent::ConfigUpdated(_, _)
+    ));
+    let initial = store.load_or_default()?;
+    assert!(initial.proxy_providers.is_empty());
+    for source in [Provider::Local, Provider::Spotlight] {
+        assert!(matches!(select(source, true), WorkerEvent::Failed(_)));
+    }
+    for source in [Provider::Commons, Provider::NasaEarth] {
+        assert!(matches!(
+            select(source, true),
+            WorkerEvent::ConfigUpdated(_, _)
+        ));
+    }
+    assert!(matches!(save(""), WorkerEvent::Failed(_)));
+    let config = store.load_or_default()?;
+    assert_eq!(config.sync_providers, initial.sync_providers);
+    assert_eq!(config.rotation_providers, initial.rotation_providers);
+    assert_eq!(config.update_proxy.mode, UpdateProxyMode::Direct);
+    for source in [Provider::Commons, Provider::NasaEarth] {
+        let proxy = config.source_proxy(source);
+        assert_eq!(proxy.mode, UpdateProxyMode::Custom);
+        assert_eq!(proxy.url, "http://localhost:7890");
+    }
+    for source in [Provider::Bing, Provider::NasaApod] {
+        assert_eq!(config.source_proxy(source), Default::default());
+    }
+    assert!(matches!(
+        select(Provider::Commons, false),
+        WorkerEvent::ConfigUpdated(_, _)
+    ));
+    assert!(matches!(
+        save("http://localhost:8080"),
+        WorkerEvent::ConfigUpdated(_, _)
+    ));
+    let config = store.load_or_default()?;
+    assert_eq!(config.source_proxy(Provider::Commons), Default::default());
+    assert_eq!(
+        config.source_proxy(Provider::NasaEarth).url,
+        "http://localhost:8080"
+    );
     Ok(())
 }
 
@@ -284,21 +392,17 @@ fn wallpaper_information_changes_only_on_explicit_request()
 }
 
 #[test]
-fn wallpaper_source_setting_updates_config() -> std::result::Result<(), Box<dyn std::error::Error>>
-{
-    let fixture = test_worker("worker-wallpaper-source")?;
+fn change_mode_setting_updates_config() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let fixture = test_worker("worker-change-mode")?;
 
     let event = fixture
         .worker
-        .handle(Command::SetWallpaperSource("random_favorites".to_string()));
+        .handle(Command::SetChangeMode("random_favorites".to_string()));
 
-    let WorkerEvent::ConfigUpdated(_, settings) = event else {
-        panic!("expected settings update");
+    let WorkerEvent::SettingsUpdated(_, settings) = event else {
+        panic!("a change in mode also updates the displayed daily wallpaper");
     };
-    assert_eq!(
-        settings.config.wallpaper_source,
-        WallpaperSource::RandomFavorites
-    );
+    assert_eq!(settings.config.change_mode, ChangeMode::RandomFavorites);
     Ok(())
 }
 
@@ -617,7 +721,7 @@ fn auto_sync_library_rotation_respects_global_interval()
         .expect("second wallpaper was imported");
     let mut config = core.config().clone();
     config.auto_sync_lock_screen = true;
-    config.wallpaper_source = WallpaperSource::RandomLibrary;
+    config.change_mode = ChangeMode::RandomLibrary;
     core.update_config(config)?;
 
     let core = Arc::new(Mutex::new(core));
@@ -642,12 +746,53 @@ fn changing_bing_lookback_only_saves_the_preference()
     let fixture = test_worker_with_lock_screen("archive-range", lock_screen.clone())?;
     for (requested, expected) in [(30, 30), (100, 100), (99, 7)] {
         assert!(
-            matches!(fixture.worker.handle(Command::SetBingHistoryDays(requested)),
-            WorkerEvent::ConfigUpdated(_, settings) if settings.config.bing_history_days == expected)
+            matches!(fixture.worker.handle(Command::SetHistoryDays(requested)),
+            WorkerEvent::ConfigUpdated(_, settings) if settings.config.history_days == expected)
         );
     }
-    assert!(fixture.platform.bing_quality.lock().unwrap().is_none());
+    assert!(fixture.platform.image_quality.lock().unwrap().is_none());
     assert!(lock_screen.synced_paths()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn sync_and_rotation_are_independent_persisted_choices()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let lock_screen = Arc::new(RecordingLockScreen::default());
+    let fixture = test_worker_with_lock_screen("provider-choices", lock_screen.clone())?;
+    let set = |provider, setting, enabled| {
+        let event = fixture.worker.handle(Command::SetProvider {
+            provider,
+            setting,
+            enabled,
+        });
+        let WorkerEvent::SettingsUpdated(_, snapshot) = event else {
+            panic!("expected an updated provider selection");
+        };
+        snapshot.config
+    };
+    let sync_only = set(Provider::Commons, ProviderSetting::Sync, true);
+    assert!(sync_only.sync_providers.contains(&Provider::Commons));
+    assert!(!sync_only.rotation_providers.contains(&Provider::Commons));
+    set(Provider::Commons, ProviderSetting::Rotation, true);
+    set(Provider::Commons, ProviderSetting::Sync, false);
+    let rotation_only = set(Provider::NATIVE, ProviderSetting::Sync, false);
+    assert!(rotation_only.sync_providers.is_empty());
+    assert!(
+        rotation_only
+            .rotation_providers
+            .contains(&Provider::Commons)
+    );
+    assert!(matches!(
+        fixture.worker.handle(Command::RefreshSources),
+        WorkerEvent::Snapshot(_)
+    ));
+    assert!(fixture.platform.image_quality.lock().unwrap().is_none());
+    assert!(lock_screen.synced_paths()?.is_empty());
+    let paths = fixture.core.lock().unwrap().paths().clone();
+    let reopened = SpotlitCore::open(paths, Vec::new())?;
+    assert_eq!(reopened.config(), &rotation_only);
+    assert!(reopened.wallpaper(&fixture.wallpaper_id).is_some());
     Ok(())
 }
 
@@ -660,10 +805,10 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
     let older_path = fixture._root.join("older.png");
     write_test_wallpaper_variant(&daily_path, 31)?;
     write_test_wallpaper_variant(&older_path, 32)?;
-    let quality = crate::core::BingQuality::Uhd;
+    let quality = crate::core::ImageQuality::Uhd;
     assert!(
-        matches!(fixture.worker.handle(Command::SetBingQuality(quality)),
-        WorkerEvent::ConfigUpdated(_, settings) if settings.config.bing_quality == quality)
+        matches!(fixture.worker.handle(Command::SetImageQuality(quality)),
+        WorkerEvent::ConfigUpdated(_, settings) if settings.config.image_quality == quality)
     );
     fixture.platform.set_desktop_spotlight_creatives(vec![
         test_daily_creative(daily_path.clone(), true),
@@ -679,7 +824,7 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
     assert!(lock_screen.synced_paths()?.is_empty());
     let core = fixture.core.lock().expect("core lock");
     assert_eq!(
-        fixture.platform.bing_quality.lock().unwrap().as_ref(),
+        fixture.platform.image_quality.lock().unwrap().as_ref(),
         Some(&quality)
     );
     let daily = core.daily_wallpaper().expect("daily image is selected");
@@ -687,7 +832,7 @@ fn background_refresh_downloads_daily_wallpaper_without_applying()
     let paths = core.paths().clone();
     drop(core);
     let reopened = SpotlitCore::open(paths, Vec::new())?;
-    assert_eq!(reopened.config().bing_quality, quality);
+    assert_eq!(reopened.config().image_quality, quality);
     assert_eq!(
         reopened
             .daily_wallpaper()
@@ -707,10 +852,21 @@ fn daily_policy_applies_new_images_once_and_ignores_desktop_and_archive_order()
     let older = fixture._root.join("daily-older.png");
     write_test_wallpaper_variant(&first, 33)?;
     write_test_wallpaper_variant(&older, 34)?;
-    fixture.platform.set_desktop_spotlight_creatives(vec![
+    fixture.worker.handle(Command::SetProvider {
+        provider: Provider::Bing,
+        setting: ProviderSetting::Sync,
+        enabled: true,
+    });
+    let refresh_bing = |batch: &[DesktopSpotlightCreative]| {
+        let mut core = fixture.core.lock().expect("core lock");
+        fixture
+            .worker
+            .import_desktop_spotlight_creatives(&mut core, Provider::Bing, batch);
+    };
+    refresh_bing(&[
         test_daily_creative(first.clone(), true),
         test_daily_creative(older, false),
-    ])?;
+    ]);
     let desktop = fixture
         .core
         .lock()
@@ -723,7 +879,7 @@ fn daily_policy_applies_new_images_once_and_ignores_desktop_and_archive_order()
         .set_current_desktop_wallpaper(Some(desktop), None)?;
     fixture
         .worker
-        .handle(Command::SetWallpaperSource("daily_bing".into()));
+        .handle(Command::SetChangeMode("daily_bing".into()));
     let WorkerEvent::SettingsUpdated(_, snapshot) =
         fixture.worker.handle(Command::SetAutoSync(true))
     else {
@@ -749,10 +905,10 @@ fn daily_policy_applies_new_images_once_and_ignores_desktop_and_archive_order()
 
     let next = fixture._root.join("daily-next.png");
     write_test_wallpaper_variant(&next, 35)?;
-    fixture.platform.set_desktop_spotlight_creatives(vec![
+    refresh_bing(&[
         test_daily_creative(next.clone(), true),
         test_daily_creative(first, false),
-    ])?;
+    ]);
     assert!(matches!(
         fixture.worker.handle(Command::RefreshSources),
         WorkerEvent::Snapshot(_)
@@ -1587,7 +1743,9 @@ fn open_release_page_uses_official_spotlit_url()
     Ok(())
 }
 
-fn test_worker(name: &str) -> std::result::Result<WorkerFixture, Box<dyn std::error::Error>> {
+pub(crate) fn test_worker(
+    name: &str,
+) -> std::result::Result<WorkerFixture, Box<dyn std::error::Error>> {
     let root = temp_root(name);
     let paths = AppPaths::new(root.join("data"));
     let core = Arc::new(Mutex::new(SpotlitCore::open(paths, Vec::new())?));
@@ -1615,7 +1773,7 @@ fn test_worker_with_lock_screen(
         .import_wallpaper_file(&source_image)?
         .expect("wallpaper was imported");
     let mut config = core.config().clone();
-    config.wallpaper_source = WallpaperSource::CurrentDesktop;
+    config.change_mode = ChangeMode::CurrentDesktop;
     core.update_config(config)?;
     let core = Arc::new(Mutex::new(core));
     let platform = Arc::new(FakePlatform::default());
@@ -1631,8 +1789,8 @@ fn test_worker_with_lock_screen(
     })
 }
 
-struct WorkerFixture {
-    worker: Worker,
+pub(crate) struct WorkerFixture {
+    pub worker: Worker,
     _root: TempRoot,
 }
 
@@ -1736,7 +1894,7 @@ impl LockScreenService for FailingLockScreen {
 
 struct FakePlatform {
     current_desktop_wallpaper: Mutex<Option<PathBuf>>,
-    bing_quality: Mutex<Option<crate::core::BingQuality>>,
+    image_quality: Mutex<Option<crate::core::ImageQuality>>,
     desktop_spotlight_creatives: Mutex<Vec<DesktopSpotlightCreative>>,
     current_spotlight_metadata: Mutex<Option<SpotlightMetadata>>,
     export_default_name: Mutex<Option<String>>,
@@ -1752,7 +1910,7 @@ impl Default for FakePlatform {
     fn default() -> Self {
         Self {
             current_desktop_wallpaper: Mutex::new(None),
-            bing_quality: Mutex::new(None),
+            image_quality: Mutex::new(None),
             desktop_spotlight_creatives: Mutex::new(Vec::new()),
             current_spotlight_metadata: Mutex::new(None),
             export_default_name: Mutex::new(None),
@@ -1851,9 +2009,9 @@ impl PlatformServices for FakePlatform {
 
     fn desktop_spotlight_creatives(
         &self,
-        quality: crate::core::BingQuality,
+        quality: crate::core::ImageQuality,
     ) -> Result<Vec<DesktopSpotlightCreative>> {
-        *self.bing_quality.lock().unwrap() = Some(quality);
+        *self.image_quality.lock().unwrap() = Some(quality);
         self.desktop_spotlight_creatives
             .lock()
             .map(|creatives| creatives.clone())

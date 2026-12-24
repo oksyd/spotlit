@@ -1,15 +1,17 @@
+mod preview_loader;
 mod thumbnail_loader;
+
+pub(crate) use preview_loader::request_preview;
 use thumbnail_loader::ListThumbnailLoader;
 
 use std::{
     ops::Range,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use slint::{ComponentHandle, Weak};
@@ -21,18 +23,15 @@ use crate::{
     command::Command,
     diagnostics::{self, Metric},
     image_cache,
-    preview_image::{DecodedPreviewImage, decode_display_image},
+    preview_image::DecodedThumbnail,
     worker::{CommandFailure, SettingsSnapshot, WorkerEvent},
 };
 
 const IMAGE_THREAD_STACK_SIZE: usize = 512 * 1024;
-const IMAGE_RESULT_RETRY_DELAY: Duration = Duration::from_millis(32);
-const IMAGE_RESULT_RETRIES: u8 = 8;
 const WORKER_EVENT_APPLY_RETRY_DELAY: Duration = Duration::from_millis(32);
 const WORKER_EVENT_APPLY_RETRIES: u8 = 16;
 const ACTION_FEEDBACK_DURATION: Duration = Duration::from_millis(2400);
 
-static CURRENT_PREVIEW_LOADER: OnceLock<CurrentPreviewLoader> = OnceLock::new();
 static LIST_THUMBNAIL_LOADER: OnceLock<ListThumbnailLoader> = OnceLock::new();
 static WINDOW_ACCEPTS_IMAGE_WORK: AtomicBool = AtomicBool::new(true);
 static ACTION_FEEDBACK_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -79,41 +78,11 @@ struct ImageLoadRequest {
     row: Option<usize>,
 }
 
-#[derive(Clone)]
-struct CurrentPreviewLoader {
-    state: Arc<CurrentPreviewLoaderState>,
-}
-
-struct CurrentPreviewLoaderState {
-    pending: Mutex<Option<CurrentPreviewLoad>>,
-    active_request: Mutex<Option<CurrentPreviewRequestKey>>,
-    changed: Condvar,
-    generation: AtomicU64,
-}
-
-struct CurrentPreviewLoad {
-    ui: Weak<MainWindow>,
-    request: ImageLoadRequest,
-    key: CurrentPreviewRequestKey,
-    generation: u64,
-}
-
-#[derive(Clone, Eq, PartialEq)]
-struct CurrentPreviewRequestKey {
-    id: String,
-    path_text: String,
-}
-
 struct ReadyThumbnail {
     id: String,
     preview_path: String,
     row: Option<usize>,
     image: slint::Image,
-}
-
-struct ReadyCurrentPreview {
-    image: DecodedPreviewImage,
-    thumbnail: Option<DecodedPreviewImage>,
 }
 
 struct ThumbnailWork {
@@ -157,105 +126,6 @@ impl PreparedWorkerEvent {
             | Self::OpenedPath(_)
             | Self::SnapshotUnchanged
             | Self::Failed(_) => None,
-        }
-    }
-}
-
-impl CurrentPreviewLoader {
-    fn start() -> Self {
-        let state = Arc::new(CurrentPreviewLoaderState {
-            pending: Mutex::new(None),
-            active_request: Mutex::new(None),
-            changed: Condvar::new(),
-            generation: AtomicU64::new(0),
-        });
-
-        let loader_state = Arc::clone(&state);
-        if let Err(error) = thread::Builder::new()
-            .name("spotlit-current-preview-loader".to_string())
-            .stack_size(IMAGE_THREAD_STACK_SIZE)
-            .spawn(move || {
-                run_current_preview_loader(loader_state);
-            })
-        {
-            tracing::warn!(%error, "failed to spawn current preview loader");
-        }
-
-        Self { state }
-    }
-
-    fn queue(&self, ui: Weak<MainWindow>, request: ImageLoadRequest) {
-        let key = CurrentPreviewRequestKey::from_request(&request);
-        if self.remember_request(key.clone()) {
-            return;
-        }
-
-        let generation = self.state.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let load = CurrentPreviewLoad {
-            ui,
-            request,
-            key,
-            generation,
-        };
-
-        match self.state.pending.lock() {
-            Ok(mut pending) => {
-                *pending = Some(load);
-                self.state.changed.notify_one();
-            }
-            Err(error) => {
-                tracing::warn!(%error, "current preview loader queue was poisoned");
-            }
-        }
-    }
-
-    fn remember_request(&self, key: CurrentPreviewRequestKey) -> bool {
-        match self.state.active_request.lock() {
-            Ok(mut active_request) => {
-                if active_request.as_ref() == Some(&key) {
-                    return true;
-                }
-
-                *active_request = Some(key);
-                false
-            }
-            Err(error) => {
-                tracing::warn!(%error, "current preview request cache was poisoned");
-                false
-            }
-        }
-    }
-
-    fn cancel_pending(&self) {
-        self.state.generation.fetch_add(1, Ordering::AcqRel);
-
-        match self.state.pending.lock() {
-            Ok(mut pending) => {
-                *pending = None;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "current preview loader queue was poisoned");
-            }
-        }
-
-        match self.state.active_request.lock() {
-            Ok(mut active_request) => {
-                *active_request = None;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "current preview request cache was poisoned");
-            }
-        }
-
-        self.state.changed.notify_all();
-    }
-}
-
-impl CurrentPreviewRequestKey {
-    fn from_request(request: &ImageLoadRequest) -> Self {
-        Self {
-            id: request.id.clone(),
-            path_text: request.path_text.clone(),
         }
     }
 }
@@ -370,13 +240,13 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
             crate::bridge::apply_prepared_snapshot(app, &snapshot);
             app.set_refresh_pending(false);
             if refresh_pending {
-                show_action_feedback(app, "Library refreshed");
+                show_action_feedback(app, "Local library refreshed");
             }
         }
         PreparedWorkerEvent::SnapshotUnchanged => {
             if app.get_refresh_pending() {
                 app.set_refresh_pending(false);
-                show_action_feedback(app, "Library up to date");
+                show_action_feedback(app, "Local library unchanged");
             }
         }
         PreparedWorkerEvent::Synced(report, snapshot) => {
@@ -387,7 +257,6 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
                 "worker applied wallpaper"
             );
             crate::bridge::apply_prepared_snapshot(app, &snapshot);
-            app.set_sync_pending(false);
             app.set_sync_pending_id("".into());
             show_action_feedback(app, "Wallpaper applied");
         }
@@ -422,7 +291,7 @@ fn apply_worker_event(app: &MainWindow, event: PreparedWorkerEvent) {
     }
 
     if has_snapshot && window_accepts_image_work(app) {
-        request_snapshot_images(app);
+        request_preview(app);
         request_list_thumbnails(app);
     }
 
@@ -634,7 +503,7 @@ fn is_settings_save_result_message(message: &str) -> bool {
             | "Startup setting saved"
             | "Background setting saved"
             | "Update setting saved"
-            | "Update proxy saved"
+            | "Network proxy saved"
             | "Language setting saved"
             | "Theme setting saved"
             | "Auto sync enabled and synced"
@@ -660,8 +529,7 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
         | Command::SetLockScreenWallpaperInfo(_)
         | Command::SetLockScreenIntegrationEnabled(_) => app.set_settings_save_pending(false),
         Command::Scan => app.set_refresh_pending(false),
-        Command::SyncCurrent | Command::SyncWallpaper { .. } => {
-            app.set_sync_pending(false);
+        Command::SyncWallpaper { .. } => {
             app.set_sync_pending_id("".into());
         }
         Command::CleanCache { .. } => app.set_clean_cache_pending(false),
@@ -676,7 +544,6 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
         | Command::OpenLogsFolder
         | Command::OpenReleasePage
         | Command::OpenWallpaperInfo { .. }
-        | Command::RevealCurrentImage
         | Command::RevealWallpaper { .. } => {
             app.set_external_action_pending(false);
             app.set_external_action_key("".into());
@@ -684,14 +551,16 @@ fn apply_command_failure(app: &MainWindow, failure: CommandFailure) {
         }
         Command::SetAutoSync(_)
         | Command::SetAutomaticUpdateChecks(_)
-        | Command::SetUpdateProxy { .. }
+        | Command::SetNetworkProxy { .. }
         | Command::SetHistoryLimit { .. }
         | Command::SetKeepRunningInBackground(_)
         | Command::SetLanguage(_)
         | Command::SetCaptionLanguage(_)
-        | Command::SetBingHistoryDays(_)
-        | Command::SetBingQuality(_)
-        | Command::SetWallpaperSource(_)
+        | Command::SetHistoryDays(_)
+        | Command::SetProvider { .. }
+        | Command::SetDailyProvider(_)
+        | Command::SetImageQuality(_)
+        | Command::SetChangeMode(_)
         | Command::SetStartAtLogin(_)
         | Command::SetSyncInterval(_)
         | Command::SetTheme(_) => app.set_settings_save_pending(false),
@@ -748,7 +617,7 @@ fn command_belongs_to_settings_context(command: &Command) -> bool {
             | Command::OpenReleasePage
             | Command::SetAutoSync(_)
             | Command::SetAutomaticUpdateChecks(_)
-            | Command::SetUpdateProxy { .. }
+            | Command::SetNetworkProxy { .. }
             | Command::InstallLockScreenIntegration
             | Command::SetHistoryLimit { .. }
             | Command::SetKeepRunningInBackground(_)
@@ -758,9 +627,11 @@ fn command_belongs_to_settings_context(command: &Command) -> bool {
             | Command::SetLockScreenWallpaperInfo(_)
             | Command::SetLockScreenIntegrationEnabled(_)
             | Command::SetCaptionLanguage(_)
-            | Command::SetBingHistoryDays(_)
-            | Command::SetBingQuality(_)
-            | Command::SetWallpaperSource(_)
+            | Command::SetHistoryDays(_)
+            | Command::SetProvider { .. }
+            | Command::SetDailyProvider(_)
+            | Command::SetImageQuality(_)
+            | Command::SetChangeMode(_)
             | Command::SetStartAtLogin(_)
             | Command::SetSyncInterval(_)
             | Command::SetTheme(_)
@@ -780,32 +651,8 @@ pub(crate) fn request_visible_images(app: &MainWindow) {
         return;
     }
 
-    request_snapshot_images(app);
+    request_preview(app);
     request_list_thumbnails(app);
-}
-
-fn request_snapshot_images(app: &MainWindow) {
-    if !app.get_current_preview_failed()
-        && let Some(request) = current_preview_request_from_ui(app)
-        && app.get_current_preview_path().as_str() != request.path_text
-    {
-        spawn_current_preview_loader(app.as_weak(), request);
-    }
-    if app.get_has_selection()
-        && app.get_selected_preview_path().is_empty()
-        && !app.get_selected_preview_failed()
-    {
-        app.invoke_preview_load_requested();
-    }
-}
-
-pub(crate) fn retry_current_preview(app: &MainWindow) {
-    if app.get_current_preview_failed()
-        && let Some(request) = current_preview_request_from_ui(app)
-    {
-        app.set_current_preview_failed(false);
-        spawn_current_preview_loader(app.as_weak(), request);
-    }
 }
 
 pub(crate) fn set_window_accepts_image_work(accepts: bool) {
@@ -814,9 +661,7 @@ pub(crate) fn set_window_accepts_image_work(accepts: bool) {
 
 pub(crate) fn suspend_image_work() {
     set_window_accepts_image_work(false);
-    if let Some(loader) = CURRENT_PREVIEW_LOADER.get() {
-        loader.cancel_pending();
-    }
+    preview_loader::cancel();
     if let Some(loader) = LIST_THUMBNAIL_LOADER.get() {
         loader.cancel_pending();
     }
@@ -827,38 +672,6 @@ pub(crate) fn window_accepts_image_work(app: &MainWindow) -> bool {
     WINDOW_ACCEPTS_IMAGE_WORK.load(Ordering::Acquire)
         && app.window().is_visible()
         && !app.window().is_minimized()
-}
-
-fn current_preview_request_from_ui(app: &MainWindow) -> Option<ImageLoadRequest> {
-    if !app.get_has_current() {
-        return None;
-    }
-
-    image_load_request_from_text(
-        app.get_current_id().to_string(),
-        app.get_current_preview_source_path().as_str(),
-    )
-}
-
-fn image_load_request_from_text(id: String, path: &str) -> Option<ImageLoadRequest> {
-    if id.is_empty() || path.is_empty() {
-        return None;
-    }
-
-    Some(ImageLoadRequest {
-        id,
-        path: PathBuf::from(path),
-        path_text: path.to_string(),
-        row: None,
-    })
-}
-
-fn spawn_current_preview_loader(ui: Weak<MainWindow>, request: ImageLoadRequest) {
-    current_preview_loader().queue(ui, request);
-}
-
-fn current_preview_loader() -> &'static CurrentPreviewLoader {
-    CURRENT_PREVIEW_LOADER.get_or_init(CurrentPreviewLoader::start)
 }
 
 pub(crate) fn thumbnail_viewport_changed(app: &MainWindow, previous: &crate::LibraryViewport) {
@@ -941,181 +754,26 @@ fn image_load_request_from_item(item: &WallpaperItem, row: usize) -> ImageLoadRe
     }
 }
 
-fn run_current_preview_loader(state: Arc<CurrentPreviewLoaderState>) {
-    loop {
-        let mut pending = match state.pending.lock() {
-            Ok(pending) => pending,
-            Err(error) => {
-                tracing::warn!(%error, "current preview loader queue was poisoned");
-                return;
-            }
-        };
-
-        while pending.is_none() {
-            pending = match state.changed.wait(pending) {
-                Ok(pending) => pending,
-                Err(error) => {
-                    tracing::warn!(%error, "current preview loader wait failed");
-                    return;
-                }
-            };
-        }
-
-        let Some(load) = pending.take() else {
-            continue;
-        };
-        drop(pending);
-
-        if state.generation.load(Ordering::Acquire) != load.generation {
-            clear_current_preview_request(&state, &load.key);
-            continue;
-        }
-
-        let started_at = Instant::now();
-        let ready = decode_display_image(&load.request.path).map(|image| {
-            let thumbnail = image.thumbnail_copy();
-            diagnostics::record(Metric::CurrentPreview, started_at.elapsed());
-            ReadyCurrentPreview { image, thumbnail }
-        });
-        if ready.is_none() {
-            tracing::warn!(
-                id = %load.request.id,
-                path = %load.request.path.display(),
-                "failed to decode current preview"
-            );
-        }
-        if state.generation.load(Ordering::Acquire) != load.generation {
-            clear_current_preview_request(&state, &load.key);
-            continue;
-        }
-        post_current_preview(
-            Arc::clone(&state),
-            load.ui,
-            load.generation,
-            load.key,
-            ready,
-            IMAGE_RESULT_RETRIES,
-        );
-    }
-}
-
-fn post_current_preview(
-    loader_state: Arc<CurrentPreviewLoaderState>,
-    ui: Weak<MainWindow>,
-    generation: u64,
-    key: CurrentPreviewRequestKey,
-    ready: Option<ReadyCurrentPreview>,
-    retries: u8,
-) {
-    if let Err(error) = slint::invoke_from_event_loop(move || {
-        if loader_state.generation.load(Ordering::Acquire) != generation {
-            clear_current_preview_request(&loader_state, &key);
-            return;
-        }
-
-        let Some(app) = ui.upgrade() else {
-            clear_current_preview_request(&loader_state, &key);
-            return;
-        };
-        if !app.window().is_visible() || app.window().is_minimized() {
-            clear_current_preview_request(&loader_state, &key);
-            return;
-        }
-        if !window_accepts_image_work(&app) {
-            if retries > 0 {
-                slint::Timer::single_shot(IMAGE_RESULT_RETRY_DELAY, move || {
-                    post_current_preview(loader_state, ui, generation, key, ready, retries - 1);
-                });
-            } else {
-                clear_current_preview_request(&loader_state, &key);
-            }
-            return;
-        }
-
-        clear_current_preview_request(&loader_state, &key);
-        apply_current_preview_result(&app, key, ready);
-    }) {
-        tracing::warn!(%error, "failed to queue current preview on UI event loop");
-    }
-}
-
-fn apply_current_preview_result(
-    app: &MainWindow,
-    key: CurrentPreviewRequestKey,
-    ready: Option<ReadyCurrentPreview>,
-) {
-    if !app.get_has_current()
-        || app.get_current_id().as_str() != key.id
-        || app.get_current_preview_source_path().as_str() != key.path_text
-    {
-        return;
-    }
-    let selected = app.get_selected_wallpaper();
-    let also_selected = app.get_has_selection()
-        && selected.id.as_str() == key.id
-        && crate::bridge::display_preview_source_path(&selected).as_str() == key.path_text;
-    let Some(ReadyCurrentPreview { image, thumbnail }) = ready else {
-        app.set_current_preview_failed(true);
-        if also_selected {
-            app.set_selected_preview_failed(true);
-        }
-        return;
-    };
-
-    let image = image.into_slint_image();
-    image_cache::remember_display_preview(&key.id, &key.path_text, &image);
-    crate::bridge::apply_current_preview(app, image.clone(), key.path_text.as_str().into());
-    if also_selected {
-        crate::bridge::apply_selected_preview(app, image, key.path_text.as_str().into());
-    }
-
-    if let Some(thumbnail) = thumbnail {
-        let (thumbnail, evicted) =
-            image_cache::remember_list_thumbnail(&key.path_text, thumbnail.into_slint_image());
-        apply_ready_thumbnail(
-            app,
-            ReadyThumbnail {
-                id: key.id,
-                preview_path: key.path_text,
-                row: None,
-                image: thumbnail,
-            },
-        );
-        release_evicted_thumbnails(app, &evicted);
-    }
-
-    diagnostics::apply_to_ui(app);
-}
-
-fn clear_current_preview_request(
-    state: &CurrentPreviewLoaderState,
-    key: &CurrentPreviewRequestKey,
-) {
-    match state.active_request.lock() {
-        Ok(mut active_request) => {
-            if active_request.as_ref() == Some(key) {
-                *active_request = None;
-            }
-        }
-        Err(error) => {
-            tracing::warn!(%error, "current preview request cache was poisoned");
-        }
-    }
-}
-
 fn apply_decoded_thumbnails(
     app: &MainWindow,
-    decoded: Vec<(Vec<ImageLoadRequest>, DecodedPreviewImage)>,
+    decoded: Vec<(Vec<ImageLoadRequest>, DecodedThumbnail)>,
 ) {
     let mut evicted = Vec::new();
+    let active = app.get_active_wallpaper();
+    let mut preview_ready = false;
     for (requests, decoded) in decoded {
         let Some(first) = requests.first() else {
             continue;
         };
-        let (image, dropped) =
-            image_cache::remember_list_thumbnail(&first.path_text, decoded.into_slint_image());
+        let preview = decoded.preview.into_slint_image();
+        let (image, dropped) = image_cache::remember_list_thumbnail(
+            &first.path_text,
+            decoded.thumbnail.into_slint_image(),
+        );
         evicted.extend(dropped);
         for request in requests {
+            image_cache::remember_display_preview(&request.id, &request.path_text, &preview);
+            preview_ready |= active.id == request.id && active.preview_path == request.path_text;
             apply_ready_thumbnail(
                 app,
                 ReadyThumbnail {
@@ -1128,6 +786,9 @@ fn apply_decoded_thumbnails(
         }
     }
     release_evicted_thumbnails(app, &evicted);
+    if preview_ready {
+        request_preview(app);
+    }
 }
 
 fn release_evicted_thumbnails(app: &MainWindow, paths: &[String]) {
@@ -1148,19 +809,15 @@ fn release_evicted_thumbnails(app: &MainWindow, paths: &[String]) {
             false
         }
     };
-    for model in [app.get_wallpapers(), app.get_favorite_wallpapers()] {
-        for row in 0..model.row_count() {
-            if let Some(mut item) = model.row_data(row)
-                && clear(&mut item)
-            {
-                model.set_row_data(row, item);
-            }
+    let model = app.get_wallpapers();
+    for row in 0..model.row_count() {
+        if let Some(mut item) = model.row_data(row)
+            && clear(&mut item)
+        {
+            model.set_row_data(row, item);
         }
     }
-    let mut selected = app.get_selected_wallpaper();
-    if clear(&mut selected) {
-        app.set_selected_wallpaper(selected);
-    }
+    crate::bridge::update_preview_items(app, clear);
 }
 
 fn apply_ready_thumbnail_batch(app: &MainWindow, thumbnails: Vec<ReadyThumbnail>) {
@@ -1186,8 +843,7 @@ fn apply_ready_thumbnail(app: &MainWindow, thumbnail: ReadyThumbnail) {
         .get_library_viewport()
         .visible_rows(visible_model.row_count());
     update_visible_model_thumbnail(&visible_model, rows, thumbnail, &image);
-    update_selected_thumbnail(app, thumbnail, &image);
-    update_current_thumbnail_placeholder(app, thumbnail, &image);
+    crate::bridge::update_preview_items(app, |item| update_item_thumbnail(item, thumbnail, &image));
 }
 
 #[derive(Clone, Copy)]
@@ -1234,41 +890,6 @@ fn update_model_thumbnail_row(
     false
 }
 
-fn update_selected_thumbnail(
-    app: &MainWindow,
-    thumbnail: LoadedThumbnailRef<'_>,
-    image: &slint::Image,
-) {
-    if !app.get_has_selection() {
-        return;
-    }
-
-    let mut selected = app.get_selected_wallpaper();
-    if update_item_thumbnail(&mut selected, thumbnail, image) {
-        app.set_selected_wallpaper(selected);
-    }
-}
-
-fn update_current_thumbnail_placeholder(
-    app: &MainWindow,
-    thumbnail: LoadedThumbnailRef<'_>,
-    image: &slint::Image,
-) {
-    if !app.get_has_current()
-        || app.get_current_id().as_str() != thumbnail.id
-        || thumbnail.preview_path.is_empty()
-    {
-        return;
-    }
-
-    if !app.get_current_preview_ready()
-        && app.get_current_preview_source_path().as_str() == thumbnail.preview_path
-    {
-        crate::bridge::apply_current_thumbnail(app, image.clone());
-        request_snapshot_images(app);
-    }
-}
-
 fn update_item_thumbnail(
     item: &mut WallpaperItem,
     thumbnail: LoadedThumbnailRef<'_>,
@@ -1294,10 +915,7 @@ fn image_has_pixels(image: &slint::Image) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Condvar, Mutex, atomic::AtomicU64},
-    };
+    use std::path::PathBuf;
 
     use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
@@ -1310,8 +928,7 @@ mod tests {
     };
 
     use super::{
-        CurrentPreviewLoader, CurrentPreviewLoaderState, ImageLoadRequest, LoadedThumbnailRef,
-        PreparedWorkerEvent, WallpaperItem, clear_current_preview_request,
+        ImageLoadRequest, LoadedThumbnailRef, PreparedWorkerEvent, WallpaperItem,
         is_settings_save_result_message, list_thumbnail_work, prepare_worker_event,
         should_defer_snapshot_event, update_item_thumbnail, update_visible_model_thumbnail,
     };
@@ -1388,7 +1005,7 @@ mod tests {
             "Startup setting saved",
             "Background setting saved",
             "Update setting saved",
-            "Update proxy saved",
+            "Network proxy saved",
             "Language setting saved",
             "Theme setting saved",
             "Auto sync enabled and synced",
@@ -1521,66 +1138,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_current_preview_request_is_suppressed_while_active() {
-        let loader = test_current_preview_loader();
-        let key = current_preview_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        assert!(loader.remember_request(key));
-    }
-
-    #[test]
-    fn clearing_current_preview_request_allows_same_request_again() {
-        let loader = test_current_preview_loader();
-        let key = current_preview_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        clear_current_preview_request(&loader.state, &key);
-
-        assert!(!loader.remember_request(key));
-    }
-
-    #[test]
-    fn preview_failure_respects_the_source_and_keeps_the_thumbnail_retryable() {
-        let _runtime = slint_snapshot::SnapshotRuntime::builder().build().unwrap();
-        let app = crate::MainWindow::new().unwrap();
-        app.set_has_current(true);
-        app.set_current_id("current".into());
-        app.set_current_preview_source_path("preview.jpg".into());
-        app.set_has_selection(true);
-        app.set_selected_wallpaper(wallpaper_item("other"));
-        crate::bridge::apply_current_thumbnail(&app, test_image());
-        assert!(app.get_current_preview_ready());
-        assert!(app.get_current_preview_path().is_empty());
-
-        for (id, path) in [("old", "preview.jpg"), ("current", "old.jpg")] {
-            super::apply_current_preview_result(&app, current_preview_request_key(id, path), None);
-            assert!(!app.get_current_preview_failed());
-        }
-        let key = current_preview_request_key("current", "preview.jpg");
-        super::apply_current_preview_result(&app, key, None);
-        assert!(app.get_current_preview_failed());
-        assert!(!app.get_selected_preview_failed());
-        assert!(app.get_current_preview_ready());
-        let request = super::current_preview_request_from_ui(&app).unwrap();
-        assert_eq!(request.path_text, "preview.jpg");
-        crate::bridge::apply_current_preview(&app, test_image(), request.path_text.into());
-        assert!(!app.get_current_preview_failed());
-        assert_eq!(app.get_current_preview_path(), "preview.jpg");
-    }
-
-    #[test]
-    fn canceling_current_preview_loader_allows_same_request_again() {
-        let loader = test_current_preview_loader();
-        let key = current_preview_request_key("id", "preview.jpg");
-
-        assert!(!loader.remember_request(key.clone()));
-        loader.cancel_pending();
-
-        assert!(!loader.remember_request(key));
-    }
-
-    #[test]
     fn snapshot_event_is_deferred_while_window_is_not_ready() {
         assert!(should_defer_snapshot_event(true, false, 1));
         assert!(!should_defer_snapshot_event(false, false, 1));
@@ -1595,6 +1152,7 @@ mod tests {
     #[test]
     fn worker_snapshot_is_prepared_before_it_reaches_the_ui_loop() {
         let event = prepare_worker_event(WorkerEvent::Snapshot(Snapshot {
+            feeds: Default::default(),
             last_applied: None,
             current_is_daily: false,
             current: None,
@@ -1608,8 +1166,7 @@ mod tests {
             panic!("snapshot event should remain a snapshot");
         };
 
-        assert_eq!(snapshot.library_count, 0);
-        assert_eq!(snapshot.favorite_count, 0);
+        assert!(snapshot.wallpapers.is_empty());
         assert_eq!(snapshot.system_theme, SystemTheme::Dark);
     }
 
@@ -1620,6 +1177,7 @@ mod tests {
     fn wallpaper_item_with_preview(id: &str, preview_path: &str) -> WallpaperItem {
         WallpaperItem {
             id: id.into(),
+            provider: "bing".into(),
             title: "Title".into(),
             list_subtitle: "1920×1080 · 2026-12-01".into(),
             search_text: Default::default(),
@@ -1634,26 +1192,6 @@ mod tests {
             thumbnail_ready: false,
             favorite: false,
         }
-    }
-
-    fn test_current_preview_loader() -> CurrentPreviewLoader {
-        CurrentPreviewLoader {
-            state: Arc::new(CurrentPreviewLoaderState {
-                pending: Mutex::new(None),
-                active_request: Mutex::new(None),
-                changed: Condvar::new(),
-                generation: AtomicU64::new(0),
-            }),
-        }
-    }
-
-    fn current_preview_request_key(id: &str, path: &str) -> super::CurrentPreviewRequestKey {
-        super::CurrentPreviewRequestKey::from_request(&ImageLoadRequest {
-            id: id.to_string(),
-            path: path.into(),
-            path_text: path.to_string(),
-            row: None,
-        })
     }
 
     pub(super) fn thumbnail_request(id: &str, path: &str, row: usize) -> ImageLoadRequest {

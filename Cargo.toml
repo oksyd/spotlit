@@ -3,7 +3,7 @@ name = "spotlit"
 version = "0.1.16"
 edition = "2024"
 license = "Apache-2.0"
-description = "A cross-platform desktop wallpaper companion for Windows Spotlight and Bing wallpapers."
+description = "A desktop wallpaper companion for Windows Spotlight, Bing, Wikimedia Commons, and NASA."
 documentation = "https://docs.rs/spotlit"
 repository = "https://github.com/oksyd/spotlit"
 readme = "README.md"
@@ -37,10 +37,13 @@ serde_json = { version = "1.0.157", default-features = false, features = ["std"]
 semver = { version = "1.0.28", default-features = false, features = ["std"] }
 
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+fastrand = "2.5.0"
 sha2 = { version = "0.11.3", default-features = false }
 
 slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "compat-1-18", "renderer-femtovg", "renderer-software", "std", "system-tray", "unstable-winit-030"] }
 reqx = { version = "0.2.18", default-features = false, features = ["blocking-tls-rustls-ring"] }
+scraper = { version = "0.29.0", default-features = false }
+url = "2.5.9"
 sys-locale = { version = "0.3.2", default-features = false }
 
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
@@ -57,6 +60,12 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 [build-dependencies]
 resvg = { version = "0.51.0", default-features = false }
 slint-build = { version = "1.19.1", default-features = false, features = ["default"] }
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

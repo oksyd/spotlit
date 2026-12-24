@@ -1,0 +1,74 @@
+import { WallpaperItem } from "models.slint";
+
+export enum WallpaperAction { enlarge, details, add-favorite, remove-favorite, info, reveal, export-file, remove }
+
+export global WallpaperShortcuts {
+  public pure function menu-key(event: KeyEvent) -> bool {
+    return !event.repeat && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.control
+      && (event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift));
+  }
+}
+
+export component WallpaperMenu inherits ContextMenuArea {
+  in property <bool> expanded;
+  in property <bool> can-manage;
+  in property <bool> can-favorite;
+  out property <string> target-id;
+  private property <bool> favorite;
+  private property <bool> has-info;
+  private property <bool> can-expand;
+  callback requested(string, WallpaperAction);
+
+  // One menu for the window. A virtualized cell can represent another photo by activation time.
+  x: 0px;
+  y: 0px;
+  width: 0px;
+  height: 0px;
+  public function open(item: WallpaperItem, position: Point) {
+    if !root.enabled || item.id == "" { return; }
+    root.target-id = item.id;
+    root.favorite = item.favorite;
+    root.has-info = item.info-url != "";
+    root.can-expand = item.image-path != "" || item.thumbnail.width > 0;
+    root.show(position);
+  }
+
+  Menu {
+    if !root.expanded: MenuItem {
+      title: @tr("Enlarge preview");
+      enabled: root.can-expand;
+      activated => { root.requested(root.target-id, WallpaperAction.enlarge); }
+    }
+    MenuItem {
+      title: root.favorite ? @tr("Remove from Favorites") : @tr("Add to Favorites");
+      enabled: root.can-favorite;
+      activated => { root.requested(root.target-id, root.favorite ? WallpaperAction.remove-favorite : WallpaperAction.add-favorite); }
+    }
+    MenuSeparator {}
+    if !root.expanded: MenuItem {
+      title: @tr("Wallpaper Details");
+      activated => { root.requested(root.target-id, WallpaperAction.details); }
+    }
+    if root.has-info: MenuItem {
+      title: @tr("Open Source Page");
+      enabled: root.can-manage;
+      activated => { root.requested(root.target-id, WallpaperAction.info); }
+    }
+    MenuItem {
+      title: @tr("Show in Folder");
+      enabled: root.can-manage;
+      activated => { root.requested(root.target-id, WallpaperAction.reveal); }
+    }
+    MenuItem {
+      title: @tr("Export Wallpaper");
+      enabled: root.can-manage;
+      activated => { root.requested(root.target-id, WallpaperAction.export-file); }
+    }
+    if !root.expanded: MenuSeparator {}
+    if !root.expanded: MenuItem {
+      title: @tr("Remove from Library…");
+      enabled: root.can-manage;
+      activated => { root.requested(root.target-id, WallpaperAction.remove); }
+    }
+  }
+}

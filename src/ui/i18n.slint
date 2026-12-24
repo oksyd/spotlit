@@ -1,15 +1,35 @@
-import { ArchiveStatus, UpdateStatus } from "models.slint";
+import { ArchivePhase, ArchiveStatus, UpdateStatus } from "models.slint";
 
 export global I18n {
+  public pure function short-provider-name(code: string) -> string {
+    if code == "" { return @tr("All sources"); }
+    if code == "commons" { return "Commons"; }
+    if code == "nasa_earth" { return "NASA Earth"; }
+    if code == "nasa_apod" { return "NASA APOD"; }
+    if code == "spotlight" { return "Spotlight"; }
+    return self.provider-name(code);
+  }
+
+  public pure function provider-name(code: string) -> string {
+    if code == "bing" { return @tr("Bing (US)"); }
+    if code == "commons" { return "Wikimedia Commons"; }
+    if code == "nasa_earth" { return @tr("NASA Earth Observatory"); }
+    if code == "nasa_apod" { return @tr("NASA Astronomy Picture of the Day"); }
+    if code == "spotlight" { return "Windows Spotlight"; }
+    return @tr("Local images");
+  }
+
   public pure function archive-result(status: ArchiveStatus) -> string {
-    if status.phase == "error" { return @tr("Could not read the archive. Try again."); }
-    if status.phase == "stopped" { return @tr("Stopped. Added: {}. Failed: {}.", status.added, status.failed); }
-    if status.phase != "done" { return ""; }
+    if status.phase == ArchivePhase.error { return @tr("Could not read the archive. Try again."); }
+    if status.phase == ArchivePhase.stopped { return @tr("Stopped. Added: {}. Failed: {}.", status.added, status.failed); }
+    if status.phase != ArchivePhase.done { return ""; }
     if status.total == 0 { return @tr("No wallpapers to download."); }
     return @tr("Added: {}. Failed: {}.", status.added, status.failed);
   }
 
   public pure function message(value: string) -> string {
+    if value == "no daily wallpaper is available yet" { return @tr("No daily wallpaper is available yet."); }
+    if value == "no wallpaper is available for the selected auto sync source" { return @tr("No matching wallpapers for rotation."); }
     if value == "Added to favorites" { return @tr("Added to favorites"); }
     if value == "Adding favorite" { return @tr("Adding favorite"); }
     if value == "Applying wallpaper" { return @tr("Applying wallpaper"); }
@@ -45,8 +65,8 @@ export global I18n {
     if value == "Import canceled" { return @tr("Import canceled"); }
     if value == "Import request failed" { return @tr("Import request failed"); }
     if value == "Library" { return @tr("Library"); }
-    if value == "Library refreshed" { return @tr("Library refreshed"); }
-    if value == "Library up to date" { return @tr("Library up to date"); }
+    if value == "Local library refreshed" { return @tr("Local library refreshed"); }
+    if value == "Local library unchanged" { return @tr("Local library unchanged"); }
     if value == "Language setting saved" { return @tr("Language setting saved"); }
     if value == "Light" { return @tr("Light"); }
     if value == "Lock Screen" { return @tr("Lock Screen"); }
@@ -59,7 +79,6 @@ export global I18n {
     if value == "Open folder request failed" { return @tr("Open folder request failed"); }
     if value == "Open release page request failed" { return @tr("Open release page request failed"); }
     if value == "Open web page request failed" { return @tr("Open web page request failed"); }
-    if value == "Opened current image" { return @tr("Opened current image"); }
     if value == "Opened data folder" { return @tr("Opened data folder"); }
     if value == "Opened favorites folder" { return @tr("Opened favorites folder"); }
     if value == "Opened logs folder" { return @tr("Opened logs folder"); }
@@ -104,7 +123,7 @@ export global I18n {
     if value == "Update download could not be started" { return @tr("Update download could not be started"); }
     if value == "Update install could not be started" { return @tr("Update install could not be started"); }
     if value == "Update setting saved" { return @tr("Update setting saved"); }
-    if value == "Update proxy saved" { return @tr("Update proxy saved"); }
+    if value == "Network proxy saved" { return @tr("Network proxy saved"); }
     if value == "Invalid HTTP proxy address" { return @tr("Invalid HTTP proxy address"); }
     if value == "Invalid proxy mode" { return @tr("Invalid proxy mode"); }
     if value == "Update installed; restart Spotlit to finish" { return @tr("Update installed; restart Spotlit to finish"); }

@@ -107,7 +107,7 @@ Standards-Version: 4.7.0
 
 Package: spotlit
 Architecture: any
-Description: wallpaper companion for Windows Spotlight and Bing
+Description: wallpaper manager for Bing, Wikimedia Commons and NASA
 EOF
 
 shlibdeps_output="$(
@@ -133,7 +133,7 @@ Maintainer: oksyd <oksyd@users.noreply.github.com>
 Depends: ${shlibdeps}, apt, pkexec, libglib2.0-bin, libx11-6, libxkbcommon0, libwayland-client0, xdg-utils, zenity
 Recommends: gnome-shell
 Homepage: https://github.com/oksyd/spotlit
-Description: wallpaper companion for Windows Spotlight and Bing
+Description: wallpaper manager for Bing, Wikimedia Commons and NASA
  Spotlit maintains a local wallpaper library and can apply wallpapers
  manually or on a configurable schedule on supported desktops.
 EOF

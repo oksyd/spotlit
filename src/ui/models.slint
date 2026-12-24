@@ -1,34 +1,40 @@
+export struct LibrarySources { codes: [string], labels: [string] }
 export struct LibraryViewport { first: int, count: int }
+export struct LibraryAnchor { id: string, index: int, inset: float, candidate: string }
+export struct GalleryPosition { label: string, previous: bool, next: bool }
 export struct HistoryLimitChange { limit: int, count: int }
 
 export enum LockScreenState { native, unavailable, not-installed, sign-out-required, disabled, ready }
-export enum WallpaperPolicy { desktop, daily-bing, library, favorites }
+export enum WallpaperPolicy { desktop, daily, library, favorites }
+export enum SourceSetting { sync, rotation, proxy }
+export enum SourceStatus { idle, syncing, ready, no-match, timeout, failed }
+export struct ProviderOption {
+  code: string,
+  sync: bool,
+  rotate: bool,
+  proxy: bool,
+  status: SourceStatus,
+}
 export enum UiTheme { system, light, dark }
 export enum BlurPolicy { system, soft, clear }
 export enum DisplayPolicy { system, plugged-in, always }
-export enum SettingsPage { wallpaper, storage, app, updates }
+export enum SettingsPage { wallpaper, sources, storage, app, updates }
 export enum UpdateAction { check, view, download, install, restart, none }
 export enum UpdateStatus {
   not-checked, current, checking, no-release, available, downloading, ready,
   installing, installed, up-to-date, check-failed, download-failed, install-failed,
 }
 
-export struct PreviewContent {
-  title: string,
-  caption: string,
-  credit: string,
-  description: string,
-  details: string,
+export struct PreviewFrame {
+  id: string,
   path: string,
   image: image,
-  ready: bool,
-  failed: bool,
-  loading-text: string,
-  favorite: bool,
+  failed-path: string,
 }
 
 export struct WallpaperItem {
   id: string,
+  provider: string,
   title: string,
   list_subtitle: string,
   search_text: string,
@@ -49,6 +55,7 @@ export struct UpdateTransfer {
   amount: string,
   speed: string,
 }
+export enum ArchivePhase { idle, checking, ready, running, stopping, stopped, done, error }
 export struct ArchiveStatus {
-  phase: string, total: int, processed: int, added: int, failed: int, unavailable: int, limited: int,
+  phase: ArchivePhase, total: int, processed: int, added: int, failed: int, unavailable: int, limited: int,
 }

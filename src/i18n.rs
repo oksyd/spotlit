@@ -145,8 +145,7 @@ pub(crate) fn message(app: &MainWindow, value: &str) -> SharedString {
     if let Some(value) = value.strip_prefix("Opened ")
         && !matches!(
             value,
-            "current image"
-                | "data folder"
+            "data folder"
                 | "favorites folder"
                 | "logs folder"
                 | "Spotlit release page"
@@ -157,16 +156,6 @@ pub(crate) fn message(app: &MainWindow, value: &str) -> SharedString {
     }
 
     i18n.invoke_message(value.into())
-}
-
-pub(crate) fn wallpaper_count(app: &MainWindow, count: usize) -> SharedString {
-    app.global::<I18n>()
-        .invoke_wallpaper_count(i32::try_from(count).unwrap_or(i32::MAX))
-}
-
-pub(crate) fn favorite_count(app: &MainWindow, count: usize) -> SharedString {
-    app.global::<I18n>()
-        .invoke_favorite_count(i32::try_from(count).unwrap_or(i32::MAX))
 }
 
 pub(crate) fn sync_time(app: &MainWindow, timestamp: &str) -> SharedString {

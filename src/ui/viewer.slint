@@ -1,0 +1,364 @@
+import { ProgressIndicator } from "std-widgets.slint";
+import { ActionSeparator, BodyText, Button, FavoriteButton, Heading, IconButton } from "foundation.slint";
+import { GalleryPosition, PreviewFrame, WallpaperItem } from "models.slint";
+import { SpotlitTheme } from "theme.slint";
+
+component ViewerButton inherits IconButton {
+  dark-theme: true;
+  width: 40px;
+  height: 40px;
+  icon-size: 18px;
+  show-tooltip: false;
+  focus-on-click: false;
+  Tooltip { text: @markdown("\{root.label}"); }
+}
+
+// Keep the same image surface when switching between the pane and the viewer.
+export component PhotoViewer inherits Rectangle {
+  in property <WallpaperItem> item;
+  in property <PreviewFrame> decoded;
+  in property <bool> expanded;
+  in property <bool> enabled;
+  in property <bool> dark-theme;
+  in property <string> label;
+  in property <string> description;
+  in property <GalleryPosition> position;
+  in property <bool> can-favorite;
+  in property <bool> favorite-busy;
+  in property <string> feedback;
+  callback toggled();
+  callback menu-requested(WallpaperItem, Point);
+  callback retry-requested();
+  callback navigate(int);
+  callback favorite-toggled(bool);
+
+  // Pick the source by viewport size, never the size of the image currently on screen.
+  private property <bool> wants-original: root.expanded || root.width > 960phx || root.height > 540phx;
+  out property <string> source-path: root.item.preview-path == "" || (root.wants-original && root.item.image-path != "")
+    ? root.item.image-path : root.item.preview-path;
+  private property <bool> has-frame: root.decoded.id == root.item.id && root.decoded.image.width > 0
+    && (root.decoded.path == root.item.preview-path || root.decoded.path == root.item.image-path);
+  private property <image> photo: root.has-frame ? root.decoded.image : root.item.thumbnail;
+  private property <bool> ready: root.photo.width > 0 && root.photo.height > 0;
+  private property <bool> failed: root.source-path != "" && root.decoded.id == root.item.id
+    && root.decoded.failed-path == root.source-path;
+  private property <bool> loading: !root.failed && root.source-path != ""
+    && !(root.has-frame && (root.decoded.path == root.source-path || root.decoded.path == root.item.image-path));
+  private property <bool> show-loading;
+  out property <bool> can-expand: root.enabled && (root.ready || root.item.image-path != "");
+  private property <float> ratio: root.ready ? root.photo.width / root.photo.height : 1;
+  private property <length> fitted-height: root.ready ? min(root.height, root.width / root.ratio) : root.height;
+  private property <length> fitted-width: root.ready ? min(root.width, root.height * root.ratio) : root.width;
+  private property <string> photo-id: root.item.id;
+  private property <float> zoom: 1;
+  private property <float> max-zoom: 6;
+  private property <length> pan-x;
+  private property <length> pan-y;
+  private property <length> limit-x: max(0px, (root.fitted-width * root.zoom - root.width) / 2);
+  private property <length> limit-y: max(0px, (root.fitted-height * root.zoom - root.height) / 2);
+  private property <length> offset-x: clamp(root.pan-x, -root.limit-x, root.limit-x);
+  private property <length> offset-y: clamp(root.pan-y, -root.limit-y, root.limit-y);
+  private property <bool> controls-shown: true;
+  private property <string> metadata: root.position.label
+    + (root.position.label != "" && root.item.list-subtitle != "" ? " · " : "") + root.item.list-subtitle;
+
+  clip: true;
+  background: root.expanded ? #0c0d0f : transparent;
+
+  changed expanded => { root.reset(); }
+  changed photo-id => { root.reset(); }
+  changed loading => { if !root.loading { root.show-loading = false; } }
+  changed failed => { if root.failed && root.expanded { root.wake(); } }
+
+  Timer {
+    interval: 220ms;
+    running: root.loading && !root.show-loading;
+    triggered => { root.show-loading = true; }
+  }
+
+  function reset() {
+    root.zoom = 1;
+    root.pan-x = 0px;
+    root.pan-y = 0px;
+    root.wake();
+  }
+
+  function wake() {
+    root.controls-shown = true;
+    if root.expanded { hide-controls.restart(); }
+  }
+
+  hide-controls := Timer {
+    interval: 2600ms;
+    running: root.expanded && root.controls-shown;
+    triggered => {
+      if !bar-area.has-hover && !previous.engaged && !next.engaged && !close.engaged && !favorite.engaged
+        && !zoom-in.engaged && !zoom-out.engaged && !fit.engaged && !root.favorite-busy {
+        root.controls-shown = false;
+      }
+    }
+  }
+
+  function pan(x: length, y: length) {
+    root.pan-x = clamp(x, -root.limit-x, root.limit-x);
+    root.pan-y = clamp(y, -root.limit-y, root.limit-y);
+  }
+
+  function zoom-at(factor: float, x: length, y: length) {
+    if !root.ready { return; }
+    root.wake();
+    let scale = clamp(root.zoom * factor, 1, root.max-zoom);
+    let ratio = scale / root.zoom;
+    // Preserve the image point beneath the cursor, including at the zoom limits.
+    let dx = x - root.width / 2;
+    let dy = y - root.height / 2;
+    let shift-x = dx - (dx - root.offset-x) * ratio;
+    let shift-y = dy - (dy - root.offset-y) * ratio;
+    root.zoom = scale;
+    root.pan(shift-x, shift-y);
+  }
+
+  function zoom-center(factor: float) {
+    root.zoom-at(factor, root.width / 2, root.height / 2);
+  }
+
+  public function handle-key(event: KeyEvent) -> EventResult {
+    if event.modifiers.alt || event.modifiers.meta || event.modifiers.control { return reject; }
+    root.wake();
+    if event.text == "+" || event.text == "=" { root.zoom-center(1.25); return accept; }
+    if event.modifiers.shift { return reject; }
+    if event.text == "-" { root.zoom-center(0.8); return accept; }
+    if event.text == "0" { root.reset(); return accept; }
+    if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+      if event.text == Key.LeftArrow && root.position.previous { root.navigate(-1); }
+      if event.text == Key.RightArrow && root.position.next { root.navigate(1); }
+      return accept;
+    }
+    if event.text == "f" || event.text == "F" {
+      if !event.repeat && root.can-favorite { root.favorite-toggled(!root.item.favorite); }
+      return accept;
+    }
+    if event.text == Key.Escape {
+      if !event.repeat { root.toggled(); }
+      return accept;
+    }
+    return reject;
+  }
+
+  frame := Rectangle {
+    x: (root.width - self.width) / 2 + root.offset-x;
+    y: (root.height - self.height) / 2 + root.offset-y;
+    width: root.fitted-width * root.zoom;
+    height: root.fitted-height * root.zoom;
+    border-radius: root.expanded ? 0px : 7px;
+    border-width: root.expanded ? 0px : 1px;
+    border-color: SpotlitTheme.border_subtle(root.dark-theme);
+    background: root.expanded ? transparent : SpotlitTheme.surface_sunken(root.dark-theme);
+    clip: true;
+
+    Image {
+      visible: root.ready;
+      source: root.photo;
+      image-fit: contain;
+      width: parent.width;
+      height: parent.height;
+      accessible-role: image;
+      accessible-id: "preview-image";
+      accessible-label: root.label;
+      accessible-description: root.description;
+    }
+  }
+
+  surface := TouchArea {
+    x: root.expanded ? 0px : frame.x;
+    y: root.expanded ? 0px : frame.y;
+    width: root.expanded ? root.width : frame.width;
+    height: root.expanded ? root.height : frame.height;
+    enabled: root.expanded || root.can-expand;
+    mouse-cursor: root.zoom > 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.pointer;
+    private property <length> origin-x;
+    private property <length> origin-y;
+    private property <bool> dragged;
+    pointer-event(event) => {
+      if root.expanded && event.kind == PointerEventKind.move { root.wake(); }
+      if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+        root.menu-requested(root.item, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+      } else if event.kind == PointerEventKind.down {
+        self.origin-x = root.offset-x;
+        self.origin-y = root.offset-y;
+        self.dragged = false;
+      }
+    }
+    moved => {
+      if root.expanded && root.zoom > 1 {
+        let dx = self.mouse-x - self.pressed-x;
+        let dy = self.mouse-y - self.pressed-y;
+        if self.dragged || abs(dx) + abs(dy) > 3px {
+          self.dragged = true;
+          root.pan(self.origin-x + dx, self.origin-y + dy);
+        }
+      }
+    }
+    scroll-event(event) => {
+      if !root.expanded || event.delta-y == 0px { return reject; }
+      root.zoom-at(pow(1.25, clamp(event.delta-y / 60px, -2, 2)), self.mouse-x, self.mouse-y);
+      return accept;
+    }
+    clicked => {
+      if self.dragged { return; }
+      if root.zoom > 1 { root.reset(); } else { root.toggled(); }
+    }
+  }
+
+  if root.item.id != "" && !root.ready && (root.source-path == "" || (root.loading && root.show-loading)): BodyText {
+    accessible-role: text;
+    accessible-id: "preview-loading";
+    accessible-description: root.item.title;
+    width: root.width;
+    height: root.height;
+    text: root.source-path == "" ? @tr("Preview pending") : @tr("Loading preview");
+    dark-theme: root.expanded || root.dark-theme;
+    horizontal-alignment: center;
+  }
+
+  if root.ready && root.loading && root.show-loading: ProgressIndicator {
+    accessible-id: "preview-progress";
+    accessible-label: @tr("Loading preview");
+    width: min(160px, root.fitted-width);
+    height: 3px;
+    y: root.height - self.height - 5px;
+    indeterminate: true;
+  }
+
+  if root.failed: warning := Rectangle {
+    private property <bool> dark: root.expanded || root.dark-theme;
+    visible: !root.expanded || !root.ready || root.controls-shown || notice.has-hover || retry.engaged;
+    y: !root.ready ? (root.height - self.height) / 2 : root.expanded ? 16px
+      : max(0px, (root.height + root.fitted-height) / 2 - self.height - 12px);
+    width: min(388px, parent.width - 24px);
+    height: 48px;
+    border-radius: 6px;
+    background: root.ready || root.expanded ? SpotlitTheme.surface(self.dark) : transparent;
+    notice := TouchArea {}
+    HorizontalLayout {
+      padding: 8px;
+      padding-left: 14px;
+      spacing: 8px;
+      BodyText {
+        accessible-id: "preview-error";
+        accessible-role: text;
+        text: root.ready ? @tr("Higher resolution unavailable.") : @tr("Could not load preview.");
+        dark-theme: warning.dark;
+        wrap: word-wrap;
+      }
+      retry := Button {
+        accessible-id: "preview-retry";
+        icon: @image-url("../../resources/icons/refresh.svg");
+        text: @tr("Retry");
+        width: 128px;
+        enabled: root.enabled;
+        dark-theme: warning.dark;
+        clicked => { root.wake(); root.retry-requested(); }
+      }
+    }
+  }
+
+  controls := Rectangle {
+    visible: root.expanded && root.controls-shown;
+    close := ViewerButton {
+      accessible-id: "viewer-close";
+      icon: @image-url("../../resources/icons/close.svg");
+      label: @tr("Close");
+      x: parent.width - self.width - 16px;
+      y: 16px;
+      clicked => { root.toggled(); }
+    }
+    previous := ViewerButton {
+      visible: root.position.previous || root.position.next;
+      enabled: root.position.previous;
+      accessible-id: "viewer-previous";
+      icon: @image-url("../../resources/icons/chevron-left.svg");
+      label: @tr("Previous wallpaper");
+      x: 16px;
+      clicked => { root.navigate(-1); }
+    }
+    next := ViewerButton {
+      visible: root.position.previous || root.position.next;
+      enabled: root.position.next;
+      accessible-id: "viewer-next";
+      icon: @image-url("../../resources/icons/chevron-right.svg");
+      label: @tr("Next wallpaper");
+      x: parent.width - self.width - 16px;
+      clicked => { root.navigate(1); }
+    }
+
+    bar := Rectangle {
+      accessible-role: groupbox;
+      accessible-id: "viewer-toolbar";
+      width: min(548px, root.width - 32px);
+      height: 60px;
+      y: parent.height - self.height - 18px;
+      background: SpotlitTheme.preview_overlay(true);
+      border-radius: 8px;
+      border-color: #ffffff30;
+      border-width: 1px;
+      bar-area := TouchArea {}
+      HorizontalLayout {
+        padding: 10px;
+        padding-left: 16px;
+        spacing: 6px;
+        VerticalLayout {
+          horizontal-stretch: 1;
+          Heading {
+            text: root.item.title;
+            size: 14;
+            dark-theme: true;
+            Tooltip { text: @markdown("\{root.item.title}"); }
+          }
+          BodyText {
+            accessible-role: text;
+            accessible-id: "viewer-position";
+            dark-theme: true;
+            text: root.feedback != "" ? root.feedback : root.zoom > 1
+              ? round(root.zoom * 100) / 100 + "×" + (root.metadata == "" ? "" : "  ·  " + root.metadata)
+              : root.metadata;
+            Tooltip { text: @markdown("\{parent.text}"); }
+          }
+        }
+        zoom-out := ViewerButton {
+          accessible-id: "viewer-zoom-out";
+          icon: @image-url("../../resources/icons/zoom-out.svg");
+          label: @tr("Zoom out");
+          enabled: root.zoom > 1;
+          quiet: true;
+          clicked => { root.zoom-center(0.8); }
+        }
+        fit := ViewerButton {
+          accessible-id: "viewer-fit";
+          icon: @image-url("../../resources/icons/scan.svg");
+          label: @tr("Fit to window");
+          enabled: root.zoom > 1;
+          quiet: true;
+          clicked => { root.reset(); }
+        }
+        zoom-in := ViewerButton {
+          accessible-id: "viewer-zoom-in";
+          icon: @image-url("../../resources/icons/zoom-in.svg");
+          label: @tr("Zoom in");
+          enabled: root.ready && root.zoom < root.max-zoom;
+          quiet: true;
+          clicked => { root.zoom-center(1.25); }
+        }
+        ActionSeparator { dark-theme: true; height: 40px; }
+        favorite := FavoriteButton {
+          accessible-id: "viewer-favorite";
+          checked: root.item.favorite;
+          enabled: root.can-favorite;
+          busy: root.favorite-busy;
+          dark-theme: true;
+          toggled(value) => { root.favorite-toggled(value); }
+        }
+      }
+    }
+  }
+}

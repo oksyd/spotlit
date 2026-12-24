@@ -10,7 +10,7 @@ use image::{Rgb, RgbImage};
 use jiff::Timestamp;
 
 use crate::core::{
-    AppPaths, SpotlightMetadata, SpotlitCore, WallpaperId, WallpaperLibrary, WallpaperSource,
+    AppPaths, ChangeMode, Provider, SpotlightMetadata, SpotlitCore, WallpaperId, WallpaperLibrary,
     normalized_history_limit,
 };
 
@@ -169,6 +169,185 @@ fn lock_screen_image_preparation_uses_unique_bounded_staging_files()
 }
 
 #[test]
+fn rotation_shuffles_eligible_sources_across_restarts_and_keeps_favorites_independent()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("online-rotation");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), Vec::new())?;
+    let mut config = core.config().clone();
+    config.change_mode = ChangeMode::RandomLibrary;
+    config.sync_providers = BTreeSet::from([Provider::NasaApod]);
+    config.rotation_providers = BTreeSet::from([Provider::Commons, Provider::NasaEarth]);
+    core.update_config(config)?;
+    let mut eligible = BTreeSet::new();
+    let mut favorite = None;
+    for (index, provider) in [
+        Provider::Commons,
+        Provider::Commons,
+        Provider::NasaEarth,
+        Provider::NasaApod,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = root.join(format!("source-{index}.png"));
+        write_test_wallpaper(&path, index as u32)?;
+        let item = core.discover_provider_file(&path, None, provider)?.unwrap();
+        if provider == Provider::NasaApod {
+            core.set_favorite(&item.id, true)?;
+            favorite = Some(item.id);
+        } else {
+            eligible.insert(item.id);
+        }
+    }
+    let mut previous = None;
+    for _ in 0..3 {
+        let mut played = BTreeSet::new();
+        for _ in 0..eligible.len() {
+            core = SpotlitCore::open(paths.clone(), vec![])?;
+            let candidate = core
+                .wallpaper_rotation_candidate(ChangeMode::RandomLibrary)
+                .unwrap();
+            assert_ne!(previous.as_ref(), Some(&candidate.id));
+            assert!(played.insert(candidate.id.clone()));
+            core.record_lock_screen_sync(&candidate.id)?;
+            previous = Some(candidate.id);
+        }
+        assert_eq!(played, eligible);
+    }
+    let mut config = core.config().clone();
+    config.rotation_providers.clear();
+    core.update_config(config)?;
+    assert!(
+        core.wallpaper_rotation_candidate(ChangeMode::RandomLibrary)
+            .is_none()
+    );
+    assert_eq!(
+        core.wallpaper_rotation_candidate(ChangeMode::RandomFavorites)
+            .map(|w| w.id),
+        favorite
+    );
+    Ok(())
+}
+
+#[test]
+fn uhd_keeps_the_8k_original_and_reuses_it_after_restart()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("uhd-original");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), vec![])?;
+    let mut config = core.config().clone();
+    config.change_mode = ChangeMode::Daily;
+    config.daily_provider = Provider::Commons;
+    config.sync_providers.insert(Provider::Commons);
+    config.image_quality = super::ImageQuality::Uhd;
+    core.update_config(config)?;
+
+    let original = root.join("original.jpg");
+    image::GrayImage::new(7680, 4320).save(&original)?;
+    let metadata = SpotlightMetadata {
+        content_id: Some("commons:42".into()),
+        title: Some("Original".into()),
+        ..Default::default()
+    };
+    let date = Timestamp::now();
+    assert!(core.import_online(&original, Provider::Commons, metadata.clone(), date, false)?);
+    drop(core);
+
+    let mut core = SpotlitCore::open(paths, vec![])?;
+    assert!(!core.import_online(
+        &root.join("never-read"),
+        Provider::Commons,
+        metadata,
+        date,
+        true
+    )?);
+    let selected = core.daily_wallpaper().expect("8K qualifies as UHD");
+    assert_eq!((selected.width, selected.height), (7680, 4320));
+    assert!(fs::read(selected.cached_path)? == fs::read(original)?);
+    assert_eq!(
+        image::image_dimensions(selected.thumbnail_path.unwrap())?,
+        (960, 540)
+    );
+    assert_eq!(core.list_wallpapers().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn online_images_keep_their_source_daily_selection_and_dismissals()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("provider-daily");
+    let paths = AppPaths::new(root.join("data"));
+    let mut core = SpotlitCore::open(paths.clone(), Vec::new())?;
+    let mut config = core.config().clone();
+    config.change_mode = ChangeMode::Daily;
+    config.daily_provider = Provider::Commons;
+    config.sync_providers = BTreeSet::from([Provider::Commons, Provider::NasaApod]);
+    core.update_config(config)?;
+    let path = root.join("source.png");
+    let metadata = |key: &str| SpotlightMetadata {
+        content_id: Some(key.into()),
+        title: Some("Sky".into()),
+        ..Default::default()
+    };
+    let date = Timestamp::now();
+    write_test_wallpaper(&path, 1)?;
+    assert!(core.import_online(&path, Provider::Commons, metadata("commons:1"), date, false)?);
+    assert!(core.daily_wallpaper().is_none());
+    assert!(!core.import_online(
+        &root.join("never-read"),
+        Provider::Commons,
+        metadata("commons:1"),
+        date,
+        true
+    )?);
+    let selected = core.daily_wallpaper().unwrap();
+    assert_eq!(selected.provider, Provider::Commons);
+    assert!(selected.cached_path.is_file() && selected.thumbnail_path.unwrap().is_file());
+    write_test_wallpaper(&path, 2)?;
+    assert!(core.import_online(
+        &path,
+        Provider::NasaApod,
+        metadata("nasa_apod:2"),
+        date,
+        true
+    )?);
+    assert_eq!(core.daily_wallpaper().unwrap().id, selected.id);
+    let mut config = core.config().clone();
+    config.image_quality = super::ImageQuality::Uhd;
+    core.update_config(config.clone())?;
+    assert!(
+        core.daily_wallpaper().is_none(),
+        "an HD copy cannot satisfy UHD"
+    );
+    config.image_quality = super::ImageQuality::Auto;
+    config.daily_provider = Provider::NasaApod;
+    config.auto_sync_lock_screen = true;
+    core.update_config(config.clone())?;
+    assert_eq!(core.daily_wallpaper().unwrap().provider, Provider::NasaApod);
+    config.set_provider(Provider::NasaApod, super::ProviderSetting::Sync, false);
+    core.update_config(config)?;
+    assert!(
+        core.daily_wallpaper().is_none(),
+        "do not fall back to another provider"
+    );
+    assert_eq!(core.list_wallpapers().len(), 2);
+    core.remove_wallpaper(&selected.id)?;
+    drop(core);
+    let mut reopened = SpotlitCore::open(paths, vec![])?;
+    assert!(reopened.dismissed(&metadata("commons:1")));
+    assert!(!reopened.import_online(
+        &root.join("never-read"),
+        Provider::Commons,
+        metadata("commons:1"),
+        date,
+        true
+    )?);
+    assert_eq!(reopened.list_wallpapers().len(), 1);
+    Ok(())
+}
+
+#[test]
 fn lock_screen_rotation_prefers_unsynced_wallpapers()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let root = temp_root("lock-screen-rotation");
@@ -188,17 +367,17 @@ fn lock_screen_rotation_prefers_unsynced_wallpapers()
         .expect("second wallpaper was imported");
 
     let first_candidate = core
-        .wallpaper_rotation_candidate(WallpaperSource::RandomLibrary)
+        .wallpaper_rotation_candidate(ChangeMode::RandomLibrary)
         .expect("first candidate exists");
     core.record_lock_screen_sync(&first_candidate.id)?;
 
     let second_candidate = core
-        .wallpaper_rotation_candidate(WallpaperSource::RandomLibrary)
+        .wallpaper_rotation_candidate(ChangeMode::RandomLibrary)
         .expect("second candidate exists");
 
     assert_ne!(first_candidate.id, second_candidate.id);
     assert!(
-        core.latest_wallpaper_rotation_sync_at(WallpaperSource::RandomLibrary)
+        core.latest_wallpaper_rotation_sync_at(ChangeMode::RandomLibrary)
             .is_some()
     );
 
@@ -339,7 +518,7 @@ fn lock_screen_favorite_rotation_uses_only_favorites()
     core.set_favorite(&favorite.id, true)?;
 
     let candidate = core
-        .wallpaper_rotation_candidate(WallpaperSource::RandomFavorites)
+        .wallpaper_rotation_candidate(ChangeMode::RandomFavorites)
         .expect("favorite candidate exists");
 
     assert_eq!(candidate.id, favorite.id);
@@ -637,7 +816,7 @@ fn historical_import_preserves_current_respects_capacity_and_remembers_dismissal
     let paths = AppPaths::new(root.join("data"));
     let mut core = SpotlitCore::open(paths.clone(), vec![])?;
     let mut config = core.config().clone();
-    config.bing_history_days = 100;
+    config.history_days = 100;
     config.max_history_wallpapers = std::num::NonZeroU16::new(1);
     core.update_config(config)?;
     let current = root.join("current.png");
@@ -652,6 +831,11 @@ fn historical_import_preserves_current_respects_capacity_and_remembers_dismissal
     };
     let date = "2020-01-01T00:00:00Z".parse()?;
     assert!(core.import_bing_history(&historical, meta("Harbor_EN-US123"), date)?);
+    assert!(core.known_bing_slugs().contains("Harbor"));
+    let mut config = core.config().clone();
+    config.image_quality = super::ImageQuality::Uhd;
+    core.update_config(config)?;
+    assert!(!core.known_bing_slugs().contains("Harbor"));
     assert_eq!(core.current_wallpaper().unwrap().id, current.id);
     assert!(core.daily_wallpaper().is_none());
     assert!(core.last_applied().is_none());
@@ -676,7 +860,7 @@ fn historical_import_preserves_current_respects_capacity_and_remembers_dismissal
     );
     drop(core);
     let mut core = SpotlitCore::open(paths, vec![])?;
-    assert_eq!(core.config().bing_history_days, 100);
+    assert_eq!(core.config().history_days, 100);
     assert_eq!(core.history_slots(), 1);
     assert!(core.known_bing_slugs().contains("Harbor"));
     assert!(!core.import_bing_history(&root.join("never-read"), meta("Harbor_EN-US999"), date)?);
@@ -1120,7 +1304,13 @@ fn library_preserves_legacy_timestamps_on_load_and_save()
         assert_eq!(wallpaper.favorite_path.as_ref(), Some(&favorite_path));
         assert_eq!(wallpaper.cached_path, cached_path);
         assert_eq!(wallpaper.display_title(), "Original wallpaper title");
-        assert_eq!(reloaded.daily_wallpaper().unwrap().id, id);
+        assert_eq!(
+            reloaded
+                .daily_wallpaper(super::Provider::NATIVE)
+                .unwrap()
+                .id,
+            id
+        );
         let applied = reloaded.last_applied().expect("last applied was preserved");
         assert_eq!(applied.id, id);
         assert_eq!(applied.title, "Original wallpaper title");

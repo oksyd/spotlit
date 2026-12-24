@@ -7,7 +7,7 @@ use std::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::core::{Result, SpotlitError};
+use crate::core::{ImageQuality, Provider, Result, SpotlitError};
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -78,6 +78,8 @@ impl std::fmt::Display for WallpaperId {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Wallpaper {
     pub id: WallpaperId,
+    #[serde(default)]
+    pub provider: Provider,
     pub source_path: PathBuf,
     pub cached_path: PathBuf,
     pub thumbnail_path: Option<PathBuf>,
@@ -97,7 +99,15 @@ pub struct Wallpaper {
     pub last_synced_at: Option<Timestamp>,
 }
 
+pub(crate) fn is_uhd_landscape(width: u32, height: u32) -> bool {
+    width > height && width >= 3840 && height >= 2160
+}
+
 impl Wallpaper {
+    pub(super) fn matches_quality(&self, quality: ImageQuality) -> bool {
+        quality != ImageQuality::Uhd || is_uhd_landscape(self.width, self.height)
+    }
+
     pub fn best_image_path(&self) -> &Path {
         self.cached_path.as_path()
     }
@@ -202,8 +212,14 @@ pub struct LibraryState {
     // Content hashes cover local sources; provider IDs also match HD/UHD variants.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dismissed: BTreeMap<WallpaperId, Option<String>>,
+    #[serde(default, rename = "daily_wallpaper_id", skip_serializing)]
+    pub legacy_daily: Option<WallpaperId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub daily_by_provider: BTreeMap<Provider, WallpaperId>,
     #[serde(default)]
-    pub daily_wallpaper_id: Option<WallpaperId>,
+    pub rotation_started_at: Option<Timestamp>,
+    #[serde(default)]
+    pub favorites_started_at: Option<Timestamp>,
     #[serde(default)]
     pub last_applied: Option<AppliedWallpaper>,
 }

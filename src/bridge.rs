@@ -5,11 +5,11 @@ use std::{
 };
 
 use crate::core::{
-    AppConfig, AppliedWallpaper, LanguageMode, ThemeMode, Wallpaper, WallpaperSource,
+    AppConfig, AppliedWallpaper, ChangeMode, LanguageMode, Provider, ThemeMode, Wallpaper,
     bing_information,
 };
 use jiff::{Timestamp, tz::TimeZone};
-use slint::{Image, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelExt, ModelRc, SharedString, VecModel};
 
 use crate::{
     MainWindow, WallpaperItem, image_cache,
@@ -17,17 +17,17 @@ use crate::{
         LockScreenBlurMode, LockScreenDisplayMode, LockScreenIntegration,
         LockScreenIntegrationState, SystemTheme,
     },
-    worker::{SettingsSnapshot, Snapshot},
+    worker::{FeedStatus, SettingsSnapshot, Snapshot},
+    worker_event::FeedStatuses,
 };
 
 #[derive(Clone)]
 pub(crate) struct PreparedSnapshot {
+    pub(crate) feeds: FeedStatuses,
     pub(crate) current: Option<PreparedWallpaperItem>,
     pub(crate) current_is_daily: bool,
     pub(crate) last_applied: Option<AppliedWallpaper>,
     pub(crate) wallpapers: Arc<[PreparedWallpaperItem]>,
-    pub(crate) library_count: usize,
-    pub(crate) favorite_count: usize,
     pub(crate) config: AppConfig,
     pub(crate) system_theme: SystemTheme,
     pub(crate) lock_screen_integration: LockScreenIntegration,
@@ -36,6 +36,7 @@ pub(crate) struct PreparedSnapshot {
 
 #[derive(Clone, Hash)]
 pub(crate) struct PreparedWallpaperItem {
+    pub(crate) provider: Provider,
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) list_subtitle: String,
@@ -54,21 +55,18 @@ pub(crate) struct PreparedWallpaperItem {
 impl PreparedSnapshot {
     pub(crate) fn settings_only(settings: &SettingsSnapshot) -> Self {
         Self {
+            feeds: settings.feeds.clone(),
             current: None,
             current_is_daily: false,
             last_applied: None,
             wallpapers: Vec::new().into(),
-            library_count: 0,
-            favorite_count: 0,
             config: settings.config.clone(),
             system_theme: settings.system_theme,
             lock_screen_integration: settings.lock_screen_integration,
             ui_signature: prepared_snapshot_signature(
                 (None, None, false),
                 &[],
-                0,
-                0,
-                &settings.config,
+                (&settings.config, &settings.feeds),
                 settings.system_theme,
                 settings.lock_screen_integration,
             ),
@@ -83,20 +81,17 @@ impl PreparedSnapshot {
                 self.current_is_daily,
             ),
             &self.wallpapers,
-            self.library_count,
-            self.favorite_count,
-            &settings.config,
+            (&settings.config, &settings.feeds),
             settings.system_theme,
             settings.lock_screen_integration,
         );
 
         Self {
+            feeds: settings.feeds.clone(),
             current: self.current.clone(),
             current_is_daily: self.current_is_daily,
             last_applied: self.last_applied.clone(),
             wallpapers: Arc::clone(&self.wallpapers),
-            library_count: self.library_count,
-            favorite_count: self.favorite_count,
             config: settings.config.clone(),
             system_theme: settings.system_theme,
             lock_screen_integration: settings.lock_screen_integration,
@@ -109,12 +104,6 @@ pub(crate) fn prepare_snapshot(snapshot: Snapshot) -> PreparedSnapshot {
     let zone = TimeZone::system();
     let prepare = |w: &Wallpaper| prepare_wallpaper_item(w, &zone);
     let current = snapshot.current.as_ref().map(prepare);
-    let library_count = snapshot.wallpapers.len();
-    let favorite_count = snapshot
-        .wallpapers
-        .iter()
-        .filter(|wallpaper| wallpaper.is_favorite())
-        .count();
     let wallpapers: Arc<[PreparedWallpaperItem]> = snapshot
         .wallpapers
         .iter()
@@ -129,20 +118,17 @@ pub(crate) fn prepare_snapshot(snapshot: Snapshot) -> PreparedSnapshot {
             snapshot.current_is_daily,
         ),
         &wallpapers,
-        library_count,
-        favorite_count,
-        &snapshot.config,
+        (&snapshot.config, &snapshot.feeds),
         snapshot.system_theme,
         snapshot.lock_screen_integration,
     );
 
     PreparedSnapshot {
+        feeds: snapshot.feeds,
         current,
         current_is_daily: snapshot.current_is_daily,
         last_applied: snapshot.last_applied,
         wallpapers,
-        library_count,
-        favorite_count,
         config: snapshot.config,
         system_theme: snapshot.system_theme,
         lock_screen_integration: snapshot.lock_screen_integration,
@@ -158,8 +144,11 @@ pub(crate) fn apply_prepared_snapshot(app: &MainWindow, snapshot: &PreparedSnaps
         .current
         .as_ref()
         .map(|wallpaper| to_wallpaper_item(app, wallpaper));
-    set_current_preview(app, current.as_ref());
-    set_current(app, current.as_ref());
+    let mut current = current.unwrap_or_default();
+    restore_cached_thumbnails(std::slice::from_mut(&mut current));
+    if !same_wallpaper_item(&app.get_current_wallpaper(), &current) {
+        app.set_current_wallpaper(current);
+    }
     app.set_current_is_daily(snapshot.current_is_daily);
     let (applied_id, applied_time) = match &snapshot.last_applied {
         Some(applied) => (
@@ -177,30 +166,16 @@ pub(crate) fn apply_prepared_snapshot(app: &MainWindow, snapshot: &PreparedSnaps
         .map(|wallpaper| to_wallpaper_item(app, wallpaper))
         .collect();
     restore_cached_thumbnails(&mut items);
-    let favorite_items: Vec<_> = items
-        .iter()
-        .filter(|wallpaper| wallpaper.favorite)
-        .cloned()
-        .collect();
-
+    let anchor = app.invoke_library_anchor();
     reconcile_selection(app, &items);
-
+    apply_library_sources(app, &snapshot.wallpapers);
     apply_wallpaper_model(app, items);
-    apply_favorite_wallpaper_model(app, favorite_items);
+    app.invoke_restore_library_anchor(anchor);
 
-    set_shared_string_if_changed(
-        app.get_library_summary(),
-        crate::i18n::wallpaper_count(app, snapshot.library_count),
-        |value| app.set_library_summary(value),
-    );
-    set_shared_string_if_changed(
-        app.get_favorite_summary(),
-        crate::i18n::favorite_count(app, snapshot.favorite_count),
-        |value| app.set_favorite_summary(value),
-    );
     apply_config(
         app,
         &snapshot.config,
+        &snapshot.feeds,
         snapshot.system_theme,
         snapshot.lock_screen_integration,
     );
@@ -211,6 +186,7 @@ pub fn apply_settings(app: &MainWindow, settings: SettingsSnapshot) {
     apply_config(
         app,
         &settings.config,
+        &settings.feeds,
         settings.system_theme,
         settings.lock_screen_integration,
     );
@@ -222,112 +198,57 @@ pub(crate) fn apply_favorite_optimistic(app: &MainWindow, id: &str, favorite: bo
         return;
     }
 
-    update_current_favorite(app, id, favorite);
-    update_selected_favorite(app, id, favorite);
-    let updated_item = update_model_favorite(&app.get_wallpapers(), id, favorite);
-    if let Some(item) = updated_item.as_ref()
-        && apply_favorite_model_update(&app.get_favorite_wallpapers(), &app.get_wallpapers(), item)
-    {
-        update_favorite_summary(app, app.get_favorite_wallpapers().row_count());
-        return;
-    }
-
-    rebuild_favorites_from_wallpapers(app);
-}
-
-pub(crate) fn apply_selected_preview(app: &MainWindow, image: Image, path: SharedString) {
-    app.set_selected_preview_failed(false);
-    if should_keep_preview(
-        &app.get_selected_preview(),
-        &image,
-        app.get_selected_preview_path(),
-        &path,
-        app.get_selected_preview_ready(),
-    ) {
-        return;
-    }
-
-    app.set_selected_preview(image);
-    set_shared_string_if_changed(app.get_selected_preview_path(), path, |value| {
-        app.set_selected_preview_path(value);
+    update_preview_items(app, |item| {
+        if item.id != id || item.favorite == favorite {
+            return false;
+        }
+        item.favorite = favorite;
+        true
     });
-    set_bool_if_changed(app.get_selected_preview_ready(), true, |value| {
-        app.set_selected_preview_ready(value);
-    });
-}
-
-pub(crate) fn clear_selected_preview(app: &MainWindow) {
-    app.set_selected_preview_failed(false);
-    if !app.get_selected_preview_ready() && app.get_selected_preview_path().is_empty() {
-        return;
-    }
-
-    app.set_selected_preview(Image::default());
-    set_shared_string_if_changed(
-        app.get_selected_preview_path(),
-        SharedString::default(),
-        |value| app.set_selected_preview_path(value),
-    );
-    set_bool_if_changed(app.get_selected_preview_ready(), false, |value| {
-        app.set_selected_preview_ready(value);
-    });
+    update_model_favorite(&app.get_wallpapers(), id, favorite);
 }
 
 pub(crate) fn release_window_images(app: &MainWindow) {
-    clear_current_preview(app);
-    clear_selected_preview(app);
+    app.set_preview_frame(Default::default());
     release_list_thumbnails(app);
 }
 
 pub(crate) fn release_list_thumbnails(app: &MainWindow) {
-    clear_selected_wallpaper_thumbnail(app);
+    update_preview_items(app, |item| {
+        if !item.thumbnail_ready {
+            return false;
+        }
+        item.thumbnail = Image::default();
+        item.thumbnail_ready = false;
+        true
+    });
     clear_model_thumbnails(&app.get_wallpapers());
-    clear_model_thumbnails(&app.get_favorite_wallpapers());
 }
 
-fn update_current_favorite(app: &MainWindow, id: &str, favorite: bool) {
-    if app.get_current_id().as_str() == id && app.get_current_favorite() != favorite {
-        app.set_current_favorite(favorite);
+pub(crate) fn update_preview_items(app: &MainWindow, update: impl Fn(&mut WallpaperItem) -> bool) {
+    let mut current = app.get_current_wallpaper();
+    if update(&mut current) {
+        app.set_current_wallpaper(current);
     }
-}
-
-fn update_selected_favorite(app: &MainWindow, id: &str, favorite: bool) {
-    if !app.get_has_selection() {
-        return;
-    }
-
     let mut selected = app.get_selected_wallpaper();
-    if selected.id.as_str() == id && selected.favorite != favorite {
-        selected.favorite = favorite;
+    if update(&mut selected) {
         app.set_selected_wallpaper(selected);
     }
 }
 
-fn update_model_favorite(
-    model: &ModelRc<WallpaperItem>,
-    id: &str,
-    favorite: bool,
-) -> Option<WallpaperItem> {
-    for row in 0..model.row_count() {
-        let Some(mut item) = model.row_data(row) else {
-            continue;
-        };
-
-        if item.id.as_str() == id {
-            if item.favorite != favorite {
-                item.favorite = favorite;
-                model.set_row_data(row, item.clone());
-            }
-            return Some(item);
-        }
+fn update_model_favorite(model: &ModelRc<WallpaperItem>, id: &str, favorite: bool) {
+    if let Some((row, mut item)) = model.iter().enumerate().find(|(_, item)| item.id == id)
+        && item.favorite != favorite
+    {
+        item.favorite = favorite;
+        model.set_row_data(row, item);
     }
-
-    None
 }
 
 fn apply_config(
     app: &MainWindow,
     config: &AppConfig,
+    feeds: &FeedStatuses,
     system_theme: SystemTheme,
     integration: LockScreenIntegration,
 ) {
@@ -371,11 +292,11 @@ fn apply_config(
             .max_history_wallpapers
             .map_or(0, |limit| i32::from(limit.get())),
     );
-    app.set_wallpaper_source(match config.wallpaper_source {
-        WallpaperSource::CurrentDesktop => crate::WallpaperPolicy::Desktop,
-        WallpaperSource::DailyBing => crate::WallpaperPolicy::DailyBing,
-        WallpaperSource::RandomLibrary => crate::WallpaperPolicy::Library,
-        WallpaperSource::RandomFavorites => crate::WallpaperPolicy::Favorites,
+    app.set_change_mode(match config.change_mode {
+        ChangeMode::CurrentDesktop => crate::WallpaperPolicy::Desktop,
+        ChangeMode::Daily => crate::WallpaperPolicy::Daily,
+        ChangeMode::RandomLibrary => crate::WallpaperPolicy::Library,
+        ChangeMode::RandomFavorites => crate::WallpaperPolicy::Favorites,
     });
     app.set_sync_interval(config.sync_interval_minutes as i32);
     app.set_theme(match config.theme {
@@ -390,9 +311,9 @@ fn apply_config(
     );
     app.set_lock_screen_state(integration.state.into());
     app.set_caption_language(config.caption_language.code().into());
-    app.set_bing_history_days(i32::from(config.bing_history_days));
-    app.set_bing_quality(config.bing_quality.code().into());
-    app.set_daily_bing_available(cfg!(target_os = "linux"));
+    app.set_history_days(i32::from(config.history_days));
+    app.set_image_quality(config.image_quality.code().into());
+    apply_provider_options(app, config, feeds);
     app.set_gnome_integration_update_available(integration.update_available);
     app.set_lock_screen_blur(match integration.blur_mode {
         LockScreenBlurMode::System => crate::BlurPolicy::System,
@@ -407,95 +328,92 @@ fn apply_config(
     );
 }
 
-fn rebuild_favorites_from_wallpapers(app: &MainWindow) {
-    let wallpapers = app.get_wallpapers();
-    let favorites = (0..wallpapers.row_count())
-        .filter_map(|row| wallpapers.row_data(row))
-        .filter(|item| item.favorite)
+fn apply_provider_options(app: &MainWindow, config: &AppConfig, feeds: &FeedStatuses) {
+    let options = Provider::available()
+        .map(|source| crate::ProviderOption {
+            code: source.code().into(),
+            sync: config.sync_providers.contains(&source),
+            rotate: config.rotation_providers.contains(&source),
+            proxy: config.proxy_providers.contains(&source),
+            status: match feeds.get(&source) {
+                Some(FeedStatus::Syncing) => crate::SourceStatus::Syncing,
+                Some(FeedStatus::NoMatch) => crate::SourceStatus::NoMatch,
+                Some(FeedStatus::TimedOut) => crate::SourceStatus::Timeout,
+                Some(FeedStatus::Failed) => crate::SourceStatus::Failed,
+                Some(FeedStatus::Ready) => crate::SourceStatus::Ready,
+                None => crate::SourceStatus::Idle,
+            },
+        })
         .collect::<Vec<_>>();
-    let favorite_count = favorites.len();
-
-    apply_favorite_wallpaper_model(app, favorites);
-    update_favorite_summary(app, favorite_count);
-}
-
-fn apply_favorite_model_update(
-    favorites: &ModelRc<WallpaperItem>,
-    wallpapers: &ModelRc<WallpaperItem>,
-    item: &WallpaperItem,
-) -> bool {
-    let Some(favorites_vec) = favorites.as_any().downcast_ref::<VecModel<WallpaperItem>>() else {
-        return false;
-    };
-
-    let existing_row = model_row_by_id(favorites, item.id.as_str());
-    if item.favorite {
-        if let Some(row) = existing_row {
-            favorites_vec.set_row_data(row, item.clone());
-        } else {
-            let insert_at = favorite_insert_index(wallpapers, item.id.as_str())
-                .unwrap_or_else(|| favorites.row_count())
-                .min(favorites.row_count());
-            favorites_vec.insert(insert_at, item.clone());
-        }
-    } else if let Some(row) = existing_row {
-        favorites_vec.remove(row);
-    }
-
-    true
-}
-
-fn model_row_by_id(model: &ModelRc<WallpaperItem>, id: &str) -> Option<usize> {
-    for row in 0..model.row_count() {
-        let Some(item) = model.row_data(row) else {
-            continue;
-        };
-
-        if item.id.as_str() == id {
-            return Some(row);
-        }
-    }
-
-    None
-}
-
-fn favorite_insert_index(model: &ModelRc<WallpaperItem>, id: &str) -> Option<usize> {
-    let mut favorite_index = 0usize;
-
-    for row in 0..model.row_count() {
-        let Some(item) = model.row_data(row) else {
-            continue;
-        };
-
-        if item.id.as_str() == id {
-            return Some(favorite_index);
-        }
-
-        if item.favorite {
-            favorite_index += 1;
-        }
-    }
-
-    None
-}
-
-fn update_favorite_summary(app: &MainWindow, favorite_count: usize) {
-    set_shared_string_if_changed(
-        app.get_favorite_summary(),
-        crate::i18n::favorite_count(app, favorite_count),
-        |value| app.set_favorite_summary(value),
+    app.set_sources_syncing(
+        options
+            .iter()
+            .any(|row| row.sync && row.status == crate::SourceStatus::Syncing),
     );
+    app.set_rotation_available(options.iter().any(|row| row.rotate));
+    app.set_source_proxy_required(!config.proxy_providers.is_empty());
+    if app
+        .get_provider_options()
+        .iter()
+        .ne(options.iter().cloned())
+    {
+        app.set_provider_options(ModelRc::new(VecModel::from(options)));
+    }
+    let labels = config
+        .online_providers()
+        .map(|source| {
+            app.global::<crate::I18n>()
+                .invoke_provider_name(source.code().into())
+        })
+        .collect::<Vec<_>>();
+    if app.get_daily_options().iter().ne(labels.iter().cloned()) {
+        app.set_daily_options(ModelRc::new(VecModel::from(labels)));
+    }
+    let index = config
+        .online_providers()
+        .position(|p| p == config.daily_provider);
+    app.set_daily_index(index.map_or(-1, |i| i as i32));
+}
+
+fn apply_library_sources(app: &MainWindow, items: &[PreparedWallpaperItem]) {
+    let providers: std::collections::BTreeSet<_> = items.iter().map(|item| item.provider).collect();
+    let codes: Vec<SharedString> = std::iter::once(SharedString::default())
+        .chain(providers.into_iter().map(|p| p.code().into()))
+        .collect();
+    let labels: Vec<_> = codes
+        .iter()
+        .map(|code| {
+            app.global::<crate::I18n>()
+                .invoke_short_provider_name(code.clone())
+        })
+        .collect();
+    let old = app.get_library_sources();
+    if old.codes.iter().eq(codes.iter().cloned()) && old.labels.iter().eq(labels.iter().cloned()) {
+        return;
+    }
+    // The menu order can change after a sync. Keep the source, not its old index.
+    let selected = app.get_library_provider();
+    let index = if codes.len() > 2 {
+        codes.iter().position(|code| *code == selected).unwrap_or(0)
+    } else {
+        0
+    };
+    app.set_library_sources(crate::LibrarySources {
+        codes: ModelRc::new(VecModel::from(codes)),
+        labels: ModelRc::new(VecModel::from(labels)),
+    });
+    app.set_library_source_index(index as i32);
+}
+
+fn favorite_view(items: ModelRc<WallpaperItem>) -> ModelRc<WallpaperItem> {
+    ModelRc::new(items.filter(|item| item.favorite))
 }
 
 fn apply_wallpaper_model(app: &MainWindow, items: Vec<WallpaperItem>) {
     if !update_model_rows(&app.get_wallpapers(), &items) {
-        app.set_wallpapers(ModelRc::new(VecModel::from(items)));
-    }
-}
-
-fn apply_favorite_wallpaper_model(app: &MainWindow, items: Vec<WallpaperItem>) {
-    if !update_model_rows(&app.get_favorite_wallpapers(), &items) {
-        app.set_favorite_wallpapers(ModelRc::new(VecModel::from(items)));
+        let model = ModelRc::new(VecModel::from(items));
+        app.set_favorite_wallpapers(favorite_view(model.clone()));
+        app.set_wallpapers(model);
     }
 }
 
@@ -521,6 +439,7 @@ fn update_model_rows(model: &ModelRc<WallpaperItem>, items: &[WallpaperItem]) ->
 
 fn same_wallpaper_item(current: &WallpaperItem, next: &WallpaperItem) -> bool {
     current.id == next.id
+        && current.provider == next.provider
         && current.title == next.title
         && current.list_subtitle == next.list_subtitle
         && current.search_text == next.search_text
@@ -546,98 +465,6 @@ fn restore_cached_thumbnails(items: &mut [WallpaperItem]) {
     }
 }
 
-fn set_current_preview(app: &MainWindow, current: Option<&WallpaperItem>) {
-    let Some(current) = current else {
-        app.set_current_preview_failed(false);
-        clear_current_preview(app);
-        return;
-    };
-
-    let preview_source_path = display_preview_source_path(current);
-    let same_source = app.get_current_id() == current.id
-        && app.get_current_image_path() == current.image_path
-        && app.get_current_preview_source_path() == preview_source_path;
-    if !same_source {
-        app.set_current_preview_failed(false);
-    }
-    let previous_preview = app.get_current_preview();
-    if same_source
-        && !preview_source_path.is_empty()
-        && app.get_current_preview_path() == preview_source_path
-        && app.get_current_preview_ready()
-        && image_has_pixels(&previous_preview)
-    {
-        image_cache::remember_display_preview(
-            current.id.as_str(),
-            preview_source_path.as_str(),
-            &previous_preview,
-        );
-    } else if let Some(preview) =
-        image_cache::display_preview(current.id.as_str(), preview_source_path.as_str())
-    {
-        apply_current_preview(app, preview, preview_source_path);
-    } else if let Some(thumbnail) = image_cache::list_thumbnail(current.preview_path.as_str()) {
-        apply_current_thumbnail(app, thumbnail);
-    } else {
-        clear_current_preview(app);
-    }
-}
-
-pub(crate) fn apply_current_thumbnail(app: &MainWindow, image: Image) {
-    // A thumbnail is visible, but must not satisfy a full-size preview request.
-    app.set_current_preview(image);
-    app.set_current_preview_path(SharedString::default());
-    app.set_current_preview_ready(true);
-}
-
-pub(crate) fn apply_current_preview(app: &MainWindow, image: Image, path: SharedString) {
-    app.set_current_preview_failed(false);
-    if should_keep_preview(
-        &app.get_current_preview(),
-        &image,
-        app.get_current_preview_path(),
-        &path,
-        app.get_current_preview_ready(),
-    ) {
-        return;
-    }
-
-    app.set_current_preview(image);
-    set_shared_string_if_changed(app.get_current_preview_path(), path, |value| {
-        app.set_current_preview_path(value);
-    });
-    set_bool_if_changed(app.get_current_preview_ready(), true, |value| {
-        app.set_current_preview_ready(value);
-    });
-}
-
-fn clear_current_preview(app: &MainWindow) {
-    if !app.get_current_preview_ready() && app.get_current_preview_path().is_empty() {
-        return;
-    }
-
-    app.set_current_preview(Image::default());
-    set_shared_string_if_changed(
-        app.get_current_preview_path(),
-        SharedString::default(),
-        |value| app.set_current_preview_path(value),
-    );
-    set_bool_if_changed(app.get_current_preview_ready(), false, |value| {
-        app.set_current_preview_ready(value);
-    });
-}
-
-fn clear_selected_wallpaper_thumbnail(app: &MainWindow) {
-    let mut selected = app.get_selected_wallpaper();
-    if !selected.thumbnail_ready && !image_has_pixels(&selected.thumbnail) {
-        return;
-    }
-
-    selected.thumbnail = Image::default();
-    selected.thumbnail_ready = false;
-    app.set_selected_wallpaper(selected);
-}
-
 fn clear_model_thumbnails(model: &ModelRc<WallpaperItem>) {
     for row in 0..model.row_count() {
         let Some(mut item) = model.row_data(row) else {
@@ -654,123 +481,17 @@ fn clear_model_thumbnails(model: &ModelRc<WallpaperItem>) {
     }
 }
 
-fn set_current(app: &MainWindow, current: Option<&WallpaperItem>) {
-    set_shared_string_if_changed(
-        app.get_current_caption(),
-        current.map(|item| item.caption.clone()).unwrap_or_default(),
-        |value| app.set_current_caption(value),
-    );
-    set_shared_string_if_changed(
-        app.get_current_credit(),
-        current.map(|item| item.credit.clone()).unwrap_or_default(),
-        |value| app.set_current_credit(value),
-    );
-    set_shared_string_if_changed(
-        app.get_current_description(),
-        current
-            .map(|item| item.description.clone())
-            .unwrap_or_default(),
-        |value| app.set_current_description(value),
-    );
-    let Some(current) = current else {
-        set_bool_if_changed(app.get_has_current(), false, |value| {
-            app.set_has_current(value);
-        });
-        set_shared_string_if_changed(app.get_current_id(), SharedString::default(), |value| {
-            app.set_current_id(value)
-        });
-        set_shared_string_if_changed(app.get_current_title(), SharedString::default(), |value| {
-            app.set_current_title(value)
-        });
-        set_shared_string_if_changed(
-            app.get_current_details(),
-            SharedString::default(),
-            |value| app.set_current_details(value),
-        );
-        set_shared_string_if_changed(
-            app.get_current_image_path(),
-            SharedString::default(),
-            |value| app.set_current_image_path(value),
-        );
-        set_shared_string_if_changed(
-            app.get_current_info_url(),
-            SharedString::default(),
-            |value| app.set_current_info_url(value),
-        );
-        set_shared_string_if_changed(
-            app.get_current_preview_source_path(),
-            SharedString::default(),
-            |value| app.set_current_preview_source_path(value),
-        );
-        set_bool_if_changed(app.get_current_favorite(), false, |value| {
-            app.set_current_favorite(value);
-        });
-        return;
-    };
-
-    set_bool_if_changed(app.get_has_current(), true, |value| {
-        app.set_has_current(value);
-    });
-    set_shared_string_if_changed(app.get_current_id(), current.id.clone(), |value| {
-        app.set_current_id(value);
-    });
-    set_shared_string_if_changed(app.get_current_title(), current.title.clone(), |value| {
-        app.set_current_title(value);
-    });
-    set_shared_string_if_changed(
-        app.get_current_details(),
-        current.details.clone(),
-        |value| {
-            app.set_current_details(value);
-        },
-    );
-    set_shared_string_if_changed(
-        app.get_current_image_path(),
-        current.image_path.clone(),
-        |value| app.set_current_image_path(value),
-    );
-    set_shared_string_if_changed(
-        app.get_current_info_url(),
-        current.info_url.clone(),
-        |value| {
-            app.set_current_info_url(value);
-        },
-    );
-    set_shared_string_if_changed(
-        app.get_current_preview_source_path(),
-        display_preview_source_path(current),
-        |value| app.set_current_preview_source_path(value),
-    );
-    set_bool_if_changed(app.get_current_favorite(), current.favorite, |value| {
-        app.set_current_favorite(value)
-    });
-}
-
 fn reconcile_selection(app: &MainWindow, items: &[WallpaperItem]) {
-    if !app.get_has_selection() {
+    let selected = app.get_selected_wallpaper();
+    if selected.id.is_empty() {
         return;
     }
-
-    let selected_id = app.get_selected_wallpaper().id.to_string();
-    if let Some(selected) = items.iter().find(|item| item.id == selected_id) {
-        let previous_selected = app.get_selected_wallpaper();
-        if previous_selected.image_path != selected.image_path
-            || previous_selected.preview_path != selected.preview_path
-        {
-            clear_selected_preview(app);
+    match items.iter().find(|item| item.id == selected.id) {
+        Some(item) if !same_wallpaper_item(&selected, item) => {
+            app.set_selected_wallpaper(item.clone())
         }
-
-        if !same_wallpaper_item(&previous_selected, selected) {
-            app.set_selected_wallpaper(selected.clone());
-        }
-    } else {
-        set_bool_if_changed(app.get_has_selection(), false, |value| {
-            app.set_has_selection(value);
-        });
-        set_bool_if_changed(app.get_show_current_details(), false, |value| {
-            app.set_show_current_details(value);
-        });
-        clear_selected_preview(app);
+        None => app.set_selected_wallpaper(WallpaperItem::default()),
+        _ => {}
     }
 }
 
@@ -782,31 +503,66 @@ fn prepare_wallpaper_item(wallpaper: &Wallpaper, zone: &TimeZone) -> PreparedWal
         .unwrap_or_default();
     let id = wallpaper.id.to_string();
 
-    let seen = zone.to_datetime(wallpaper.seen_at());
-    // Bing archives may include a full article in addition to the scene and byline.
     let metadata = &wallpaper.spotlight;
-    let (scene, credit) = bing_information(metadata.copyright.as_deref().unwrap_or_default());
-    let (description, inline_credit) =
-        bing_information(metadata.caption.as_deref().unwrap_or_default());
-    let title = ui_wallpaper_title(wallpaper, description);
+    let (title, scene, description, credit, info_url) = match wallpaper.provider {
+        Provider::Commons | Provider::NasaEarth | Provider::NasaApod => (
+            wallpaper.display_title().to_owned(),
+            None,
+            metadata.caption.as_deref(),
+            metadata.copyright.as_deref(),
+            metadata.info_url.as_deref(),
+        ),
+        _ => {
+            // Microsoft's byline can be embedded in either the scene or the caption.
+            let (scene, credit) =
+                bing_information(metadata.copyright.as_deref().unwrap_or_default());
+            let (description, inline_credit) =
+                bing_information(metadata.caption.as_deref().unwrap_or_default());
+            (
+                ui_wallpaper_title(wallpaper, description),
+                english_visible_text(scene),
+                english_visible_text(description),
+                credit.or(inline_credit),
+                english_info_url(metadata.info_url.as_deref()),
+            )
+        }
+    };
     let distinct = |value: &&str| !value.eq_ignore_ascii_case(&title);
-    let description = english_visible_text(description).filter(distinct);
-    let caption = english_visible_text(scene)
-        .filter(distinct)
-        .or(description)
-        .unwrap_or_default();
-    let credit = credit
-        .or(inline_credit)
-        .filter(distinct)
-        .unwrap_or_default();
+    let description = description.filter(distinct);
+    let caption = scene.filter(distinct).or(description).unwrap_or_default();
+    let credit = credit.filter(distinct).unwrap_or_default();
     let description = description
         .filter(|text| !text.eq_ignore_ascii_case(caption))
         .unwrap_or_default();
-    let date = seen.date().to_string();
+    // NASA publishes calendar dates stored as UTC midnight, not local download times.
+    let (date, detail_date) = match wallpaper.provider {
+        Provider::NasaEarth | Provider::NasaApod => {
+            let date = TimeZone::UTC
+                .to_datetime(wallpaper.discovered_at)
+                .date()
+                .to_string();
+            (date.clone(), date)
+        }
+        _ => {
+            let seen = zone.to_datetime(wallpaper.seen_at());
+            (
+                seen.date().to_string(),
+                seen.strftime("%Y-%m-%d %H:%M").to_string(),
+            )
+        }
+    };
     let search_text = [
         Some(title.as_str()),
         Some(caption),
         Some(date.as_str()),
+        Some(match wallpaper.provider {
+            Provider::Bing => "Bing",
+            Provider::Commons => "Wikimedia Commons",
+            Provider::NasaEarth => "NASA Earth Observatory",
+            Provider::NasaApod => "NASA APOD Astronomy Picture of the Day",
+            Provider::Spotlight => "Windows Spotlight",
+            Provider::Local => "Local",
+        }),
         wallpaper
             .source_path
             .file_name()
@@ -822,26 +578,20 @@ fn prepare_wallpaper_item(wallpaper: &Wallpaper, zone: &TimeZone) -> PreparedWal
     .join("\n")
     .to_lowercase();
     PreparedWallpaperItem {
+        provider: wallpaper.provider,
         search_text,
         id,
         title,
-        list_subtitle: format!("{}×{} · {}", wallpaper.width, wallpaper.height, seen.date()),
+        list_subtitle: format!("{}×{} · {date}", wallpaper.width, wallpaper.height),
         caption: caption.to_owned(),
         credit: credit.to_owned(),
         description: description.to_owned(),
-        details: format!(
-            "{} x {} | {}",
-            wallpaper.width,
-            wallpaper.height,
-            seen.strftime("%Y-%m-%d %H:%M")
-        ),
+        details: format!("{} x {} | {detail_date}", wallpaper.width, wallpaper.height),
         sync_timestamp: wallpaper
             .last_synced_at
             .map(|t| format_timestamp(t, zone.clone())),
         image_path: wallpaper.best_image_path().to_string_lossy().into_owned(),
-        info_url: english_info_url(wallpaper.spotlight.info_url.as_deref())
-            .unwrap_or_default()
-            .to_string(),
+        info_url: info_url.unwrap_or_default().to_string(),
         preview_path: preview_path_text,
         favorite: wallpaper.is_favorite(),
     }
@@ -862,6 +612,7 @@ fn to_wallpaper_item(app: &MainWindow, wallpaper: &PreparedWallpaperItem) -> Wal
 
     WallpaperItem {
         id: wallpaper.id.as_str().into(),
+        provider: wallpaper.provider.code().into(),
         title: wallpaper.title.as_str().into(),
         list_subtitle: wallpaper.list_subtitle.as_str().into(),
         search_text: wallpaper.search_text.as_str().into(),
@@ -878,33 +629,9 @@ fn to_wallpaper_item(app: &MainWindow, wallpaper: &PreparedWallpaperItem) -> Wal
     }
 }
 
-pub(crate) fn display_preview_source_path(item: &WallpaperItem) -> SharedString {
-    if item.preview_path.is_empty() {
-        return item.image_path.clone();
-    }
-
-    item.preview_path.clone()
-}
-
 fn image_has_pixels(image: &Image) -> bool {
     let size = image.size();
     size.width > 0 && size.height > 0
-}
-
-fn should_keep_preview(
-    current: &Image,
-    next: &Image,
-    current_path: SharedString,
-    next_path: &SharedString,
-    current_ready: bool,
-) -> bool {
-    if !current_ready || current_path != *next_path || !image_has_pixels(current) {
-        return false;
-    }
-
-    let current_size = current.size();
-    let next_size = next.size();
-    current_size.width >= next_size.width && current_size.height >= next_size.height
 }
 
 fn format_timestamp(timestamp: Timestamp, time_zone: TimeZone) -> String {
@@ -1068,16 +795,13 @@ fn prepared_snapshot_signature(
         bool,
     ),
     wallpapers: &[PreparedWallpaperItem],
-    library_count: usize,
-    favorite_count: usize,
-    config: &AppConfig,
+    (config, feeds): (&AppConfig, &FeedStatuses),
     system_theme: SystemTheme,
     lock_screen_integration: LockScreenIntegration,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
-    library_count.hash(&mut hasher);
-    favorite_count.hash(&mut hasher);
     hash_config(config, &mut hasher);
+    feeds.hash(&mut hasher);
     hash_system_theme(system_theme, &mut hasher);
     lock_screen_integration.hash(&mut hasher);
     current.hash(&mut hasher);
@@ -1088,9 +812,13 @@ fn prepared_snapshot_signature(
 fn hash_config(config: &AppConfig, hasher: &mut DefaultHasher) {
     config.auto_sync_lock_screen.hash(hasher);
     config.caption_language.hash(hasher);
-    config.bing_history_days.hash(hasher);
-    config.bing_quality.hash(hasher);
-    hash_wallpaper_source(config.wallpaper_source, hasher);
+    config.history_days.hash(hasher);
+    config.image_quality.hash(hasher);
+    config.sync_providers.hash(hasher);
+    config.rotation_providers.hash(hasher);
+    config.proxy_providers.hash(hasher);
+    config.daily_provider.hash(hasher);
+    hash_change_mode(config.change_mode, hasher);
     config.sync_interval_minutes.hash(hasher);
     hash_theme_mode(config.theme, hasher);
     config.start_at_login.hash(hasher);
@@ -1111,12 +839,12 @@ fn hash_language_mode(language: LanguageMode, hasher: &mut DefaultHasher) {
     .hash(hasher);
 }
 
-fn hash_wallpaper_source(source: WallpaperSource, hasher: &mut DefaultHasher) {
+fn hash_change_mode(source: ChangeMode, hasher: &mut DefaultHasher) {
     match source {
-        WallpaperSource::DailyBing => 3,
-        WallpaperSource::CurrentDesktop => 0_u8,
-        WallpaperSource::RandomLibrary => 1,
-        WallpaperSource::RandomFavorites => 2,
+        ChangeMode::Daily => 3,
+        ChangeMode::CurrentDesktop => 0_u8,
+        ChangeMode::RandomLibrary => 1,
+        ChangeMode::RandomFavorites => 2,
     }
     .hash(hasher);
 }
@@ -1146,9 +874,8 @@ mod tests {
     use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
     use super::{
-        WallpaperItem, apply_favorite_model_update, display_preview_source_path, format_timestamp,
-        prepare_wallpaper_item, restore_cached_thumbnails, same_wallpaper_item,
-        should_keep_preview,
+        WallpaperItem, favorite_view, format_timestamp, prepare_wallpaper_item,
+        restore_cached_thumbnails, same_wallpaper_item, update_model_favorite,
     };
 
     #[test]
@@ -1213,6 +940,7 @@ mod tests {
     fn wallpaper_with_metadata(spotlight: SpotlightMetadata) -> Wallpaper {
         Wallpaper {
             id: WallpaperId::new("id"),
+            provider: crate::core::Provider::Bing,
             source_path: "source.jpg".into(),
             cached_path: "cached.jpg".into(),
             thumbnail_path: None,
@@ -1227,6 +955,27 @@ mod tests {
             favorited_at: None,
             last_synced_at: Some("2026-12-02T00:30:00Z".parse().unwrap()),
         }
+    }
+
+    #[test]
+    fn commons_keeps_original_text_and_credits_separate_from_the_searchable_source() {
+        let mut wallpaper = wallpaper_with_metadata(SpotlightMetadata {
+            title: Some("湖光山色".into()),
+            caption: Some("日出时的湖面".into()),
+            copyright: Some("A. Example · CC BY 4.0".into()),
+            info_url: Some("https://commons.wikimedia.org/wiki/File:湖光山色.jpg".into()),
+            ..Default::default()
+        });
+        wallpaper.provider = crate::core::Provider::Commons;
+        let item = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert_eq!(item.title, "湖光山色");
+        assert_eq!(item.caption, "日出时的湖面");
+        assert_eq!(item.credit, "A. Example · CC BY 4.0");
+        assert!(item.info_url.ends_with("湖光山色.jpg"));
+        assert!(item.search_text.contains("wikimedia commons"));
+        wallpaper.provider = crate::core::Provider::NasaApod;
+        let item = prepare_wallpaper_item(&wallpaper, &TimeZone::UTC);
+        assert!(item.search_text.contains("nasa apod"));
     }
 
     #[test]
@@ -1265,6 +1014,24 @@ mod tests {
         assert_eq!(fallback.title, "Maine");
         assert!(fallback.caption.is_empty());
         assert_eq!(fallback.credit, "© A. Example");
+    }
+
+    #[test]
+    fn nasa_fallback_displays_its_publication_day_in_any_time_zone() {
+        let mut wallpaper = wallpaper_with_metadata(Default::default());
+        wallpaper.last_seen_at = Some("2026-12-24T01:00:00Z".parse().unwrap());
+        for provider in [
+            crate::core::Provider::NasaEarth,
+            crate::core::Provider::NasaApod,
+        ] {
+            wallpaper.provider = provider;
+            for zone in ["America/Los_Angeles", "Asia/Shanghai"] {
+                let item = prepare_wallpaper_item(&wallpaper, &TimeZone::get(zone).unwrap());
+                assert_eq!(item.list_subtitle, "1920×1080 · 2026-12-01");
+                assert_eq!(item.details, "1920 x 1080 | 2026-12-01");
+                assert!(item.search_text.contains("2026-12-01"));
+            }
+        }
     }
 
     #[test]
@@ -1339,6 +1106,7 @@ mod tests {
     fn prepared_wallpaper_item_filters_chinese_metadata_for_ui() {
         let wallpaper = Wallpaper {
             id: WallpaperId::new("fallback-id"),
+            provider: crate::core::Provider::Bing,
             source_path: "source.jpg".into(),
             cached_path: "cached.jpg".into(),
             thumbnail_path: None,
@@ -1375,48 +1143,6 @@ mod tests {
     }
 
     #[test]
-    fn preview_placeholder_is_replaced_by_larger_image() {
-        let current = test_image_size(176, 104);
-        let next = test_image_size(960, 540);
-
-        assert!(!should_keep_preview(
-            &current,
-            &next,
-            "preview.jpg".into(),
-            &"preview.jpg".into(),
-            true,
-        ));
-    }
-
-    #[test]
-    fn same_size_preview_is_kept_for_same_path() {
-        let current = test_image_size(960, 540);
-        let next = test_image_size(960, 540);
-
-        assert!(should_keep_preview(
-            &current,
-            &next,
-            "preview.jpg".into(),
-            &"preview.jpg".into(),
-            true,
-        ));
-    }
-
-    #[test]
-    fn display_preview_source_prefers_preview_path() {
-        let item = wallpaper_item_with_paths("image.jpg", "thumbnail.jpg");
-
-        assert_eq!(display_preview_source_path(&item), "thumbnail.jpg");
-    }
-
-    #[test]
-    fn display_preview_source_falls_back_to_image_path() {
-        let item = wallpaper_item_with_paths("image.jpg", "");
-
-        assert_eq!(display_preview_source_path(&item), "image.jpg");
-    }
-
-    #[test]
     fn snapshot_restores_previously_viewed_thumbnails_even_offscreen() {
         let mut items = (0..100)
             .map(|i| wallpaper_item_with_paths("original.jpg", &format!("thumb-{i}.jpg")))
@@ -1434,61 +1160,42 @@ mod tests {
     }
 
     #[test]
-    fn favorite_model_update_inserts_without_rebuilding_all_rows() {
+    fn favorite_view_follows_insert_remove_and_reordering_in_place() {
         let mut first = wallpaper_item("first");
         first.favorite = true;
-        let mut middle = wallpaper_item("middle");
-        middle.favorite = true;
+        let middle = wallpaper_item("middle");
         let mut last = wallpaper_item("last");
         last.favorite = true;
-        let wallpapers = ModelRc::new(VecModel::from(vec![
-            first.clone(),
-            middle.clone(),
-            last.clone(),
-        ]));
-        let favorites = ModelRc::new(VecModel::from(vec![first, last]));
-
-        assert!(apply_favorite_model_update(
-            &favorites,
-            &wallpapers,
-            &middle
-        ));
-
-        assert_eq!(
-            model_ids(&favorites),
-            vec![
-                "first".to_string(),
-                "middle".to_string(),
-                "last".to_string()
-            ]
+        let model = ModelRc::new(VecModel::from(vec![first, middle, last]));
+        let favorites = favorite_view(model.clone());
+        assert_eq!(model_ids(&favorites), ["first", "last"]);
+        update_model_favorite(&model, "middle", true);
+        assert_eq!(model_ids(&favorites), ["first", "middle", "last"]);
+        update_model_favorite(&model, "middle", false);
+        assert_eq!(model_ids(&favorites), ["first", "last"]);
+        super::update_model_rows(
+            &model,
+            &[
+                model.row_data(2).unwrap(),
+                model.row_data(1).unwrap(),
+                model.row_data(0).unwrap(),
+            ],
         );
+        assert_eq!(model_ids(&favorites), ["last", "first"]);
     }
 
     #[test]
-    fn favorite_model_update_removes_single_unfavorited_row() {
-        let mut first = wallpaper_item("first");
-        first.favorite = true;
-        let mut middle = wallpaper_item("middle");
-        middle.favorite = false;
-        let mut last = wallpaper_item("last");
-        last.favorite = true;
-        let wallpapers = ModelRc::new(VecModel::from(vec![
-            first.clone(),
-            middle.clone(),
-            last.clone(),
-        ]));
-        let favorites = ModelRc::new(VecModel::from(vec![first, middle.clone(), last]));
-
-        assert!(apply_favorite_model_update(
-            &favorites,
-            &wallpapers,
-            &middle
-        ));
-
-        assert_eq!(
-            model_ids(&favorites),
-            vec!["first".to_string(), "last".to_string()]
-        );
+    fn favorite_thumbnail_writes_through_to_the_library() {
+        let mut favorite = wallpaper_item("second");
+        favorite.favorite = true;
+        let model = ModelRc::new(VecModel::from(vec![wallpaper_item("first"), favorite]));
+        let favorites = favorite_view(model.clone());
+        let mut updated = favorites.row_data(0).unwrap();
+        updated.thumbnail = test_image();
+        updated.thumbnail_ready = true;
+        favorites.set_row_data(0, updated);
+        assert!(model.row_data(1).unwrap().thumbnail_ready);
+        assert!(!model.row_data(0).unwrap().thumbnail_ready);
     }
 
     fn wallpaper_item(id: &str) -> WallpaperItem {
@@ -1498,6 +1205,7 @@ mod tests {
     fn wallpaper_item_with_paths(image_path: &str, preview_path: &str) -> WallpaperItem {
         WallpaperItem {
             id: "id".into(),
+            provider: "bing".into(),
             title: "Title".into(),
             list_subtitle: "1920×1080 · 2026-12-01".into(),
             search_text: Default::default(),

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     mem::DropGuard,
@@ -17,10 +18,16 @@ pub const MAX_HISTORY_WALLPAPERS: u16 = 1_000;
 #[serde(default)]
 pub struct AppConfig {
     pub auto_sync_lock_screen: bool,
-    #[serde(alias = "lock_screen_source")]
-    pub wallpaper_source: WallpaperSource,
-    pub bing_history_days: u16,
-    pub bing_quality: BingQuality,
+    #[serde(alias = "lock_screen_source", alias = "wallpaper_source")]
+    pub change_mode: ChangeMode,
+    pub daily_provider: Provider,
+    pub sync_providers: BTreeSet<Provider>,
+    pub rotation_providers: BTreeSet<Provider>,
+    pub proxy_providers: BTreeSet<Provider>,
+    #[serde(alias = "bing_history_days")]
+    pub history_days: u16,
+    #[serde(alias = "bing_quality")]
+    pub image_quality: ImageQuality,
     pub caption_language: CaptionLanguage,
     pub sync_interval_minutes: u32,
     pub theme: ThemeMode,
@@ -38,9 +45,13 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             auto_sync_lock_screen: false,
-            wallpaper_source: WallpaperSource::default(),
-            bing_history_days: 7,
-            bing_quality: BingQuality::Auto,
+            change_mode: ChangeMode::default(),
+            daily_provider: Provider::Bing,
+            sync_providers: BTreeSet::from([Provider::NATIVE]),
+            proxy_providers: BTreeSet::new(),
+            rotation_providers: BTreeSet::from([Provider::Bing, Provider::NATIVE, Provider::Local]),
+            history_days: 7,
+            image_quality: ImageQuality::Auto,
             caption_language: CaptionLanguage::Original,
             sync_interval_minutes: 30,
             theme: ThemeMode::System,
@@ -54,10 +65,26 @@ impl Default for AppConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderSetting {
+    Sync,
+    Rotation,
+    Proxy,
+}
+
 impl AppConfig {
     pub fn normalized(mut self) -> Self {
-        if !matches!(self.bing_history_days, 7 | 30 | 100) {
-            self.bing_history_days = 7;
+        self.sync_providers.remove(&Provider::Local);
+        self.proxy_providers.retain(|p| p.is_online());
+        if !cfg!(windows) {
+            self.sync_providers.remove(&Provider::Spotlight);
+            self.rotation_providers.remove(&Provider::Spotlight);
+        }
+        if !self.daily_provider.is_online() {
+            self.daily_provider = Provider::Bing;
+        }
+        if !matches!(self.history_days, 7 | 30 | 100) {
+            self.history_days = 7;
         }
         self.sync_interval_minutes = match self.sync_interval_minutes {
             0 => Self::default().sync_interval_minutes,
@@ -67,6 +94,45 @@ impl AppConfig {
             .max_history_wallpapers
             .map(|limit| normalized_history_limit(limit.get()));
         self
+    }
+
+    pub fn online_providers(&self) -> impl Iterator<Item = Provider> {
+        Provider::ONLINE
+            .into_iter()
+            .filter(|p| self.sync_providers.contains(p))
+    }
+
+    pub fn source_proxy(&self, provider: Provider) -> UpdateProxy {
+        if provider.is_online() && self.proxy_providers.contains(&provider) {
+            UpdateProxy {
+                mode: UpdateProxyMode::Custom,
+                url: self.update_proxy.url.clone(),
+            }
+        } else {
+            UpdateProxy::default()
+        }
+    }
+
+    pub fn set_provider(&mut self, provider: Provider, setting: ProviderSetting, enabled: bool) {
+        let selected = match setting {
+            ProviderSetting::Sync => &mut self.sync_providers,
+            ProviderSetting::Rotation => &mut self.rotation_providers,
+            ProviderSetting::Proxy => &mut self.proxy_providers,
+        };
+        if enabled {
+            selected.insert(provider);
+        } else {
+            selected.remove(&provider);
+        }
+        // Never silently switch an active daily lock screen to another feed.
+        let first = self.online_providers().next();
+        if setting == ProviderSetting::Sync
+            && (!self.auto_sync_lock_screen || self.change_mode != ChangeMode::Daily)
+            && !self.sync_providers.contains(&self.daily_provider)
+            && let Some(first) = first
+        {
+            self.daily_provider = first;
+        }
     }
 }
 
@@ -81,16 +147,66 @@ pub fn normalized_history_limit(limit: u16) -> NonZeroU16 {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub enum WallpaperSource {
-    DailyBing,
+pub enum ChangeMode {
+    #[serde(alias = "daily_bing")]
+    Daily,
     CurrentDesktop,
     RandomLibrary,
     RandomFavorites,
 }
 
+#[derive(
+    Debug, Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Bing,
+    Commons,
+    NasaEarth,
+    NasaApod,
+    Spotlight,
+    #[default]
+    Local,
+}
+
+impl Provider {
+    pub const NATIVE: Self = if cfg!(windows) {
+        Self::Spotlight
+    } else {
+        Self::Bing
+    };
+    pub const ONLINE: [Self; 4] = [Self::Bing, Self::Commons, Self::NasaEarth, Self::NasaApod];
+
+    pub fn is_online(self) -> bool {
+        Self::ONLINE.contains(&self)
+    }
+
+    pub fn available() -> impl Iterator<Item = Self> {
+        Self::ONLINE
+            .into_iter()
+            .chain(cfg!(windows).then_some(Self::Spotlight))
+            .chain([Self::Local])
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::available().find(|p| p.code() == code)
+    }
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Bing => "bing",
+            Self::Commons => "commons",
+            Self::NasaEarth => "nasa_earth",
+            Self::NasaApod => "nasa_apod",
+            Self::Spotlight => "spotlight",
+            Self::Local => "local",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Eq, PartialEq, Hash)]
 #[serde(rename_all = "snake_case")]
-pub enum BingQuality {
+pub enum ImageQuality {
     #[default]
     Auto,
     FullHd,
@@ -128,7 +244,7 @@ impl CaptionLanguage {
         }
     }
 }
-impl BingQuality {
+impl ImageQuality {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -138,10 +254,10 @@ impl BingQuality {
     }
 }
 
-impl Default for WallpaperSource {
+impl Default for ChangeMode {
     fn default() -> Self {
         if cfg!(target_os = "linux") {
-            Self::DailyBing
+            Self::Daily
         } else {
             Self::CurrentDesktop
         }
@@ -312,8 +428,7 @@ mod tests {
     };
 
     use super::{
-        AppConfig, ConfigStore, DEFAULT_MAX_HISTORY_WALLPAPERS, LanguageMode, ThemeMode,
-        WallpaperSource,
+        AppConfig, ChangeMode, ConfigStore, DEFAULT_MAX_HISTORY_WALLPAPERS, LanguageMode, ThemeMode,
     };
 
     #[test]
@@ -327,7 +442,7 @@ mod tests {
         let config = ConfigStore::new(config_path).load_or_default()?;
 
         assert!(config.auto_sync_lock_screen);
-        assert_eq!(config.wallpaper_source, WallpaperSource::default());
+        assert_eq!(config.change_mode, ChangeMode::default());
         assert_eq!(config.sync_interval_minutes, 30);
         assert_eq!(config.theme, ThemeMode::System);
         assert!(!config.start_at_login);
@@ -344,6 +459,25 @@ mod tests {
     }
 
     #[test]
+    fn old_bing_settings_keep_their_values_without_enabling_new_sources() {
+        use super::{ImageQuality, Provider};
+        let config: AppConfig = serde_json::from_str(
+            r#"{"wallpaper_source":"daily_bing","bing_quality":"uhd","bing_history_days":100}"#,
+        )
+        .unwrap();
+        assert_eq!(config.change_mode, ChangeMode::Daily);
+        assert_eq!(config.daily_provider, Provider::Bing);
+        assert_eq!(config.image_quality, ImageQuality::Uhd);
+        assert_eq!(config.history_days, 100);
+        for source in [Provider::Commons, Provider::NasaEarth, Provider::NasaApod] {
+            assert!(!config.sync_providers.contains(&source));
+            assert!(!config.rotation_providers.contains(&source));
+        }
+        assert!(config.sync_providers.contains(&Provider::NATIVE));
+        assert!(!config.auto_sync_lock_screen);
+    }
+
+    #[test]
     fn legacy_platform_specific_config_fields_are_loaded()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let root = temp_root("config-legacy-fields");
@@ -356,7 +490,7 @@ mod tests {
 
         let config = ConfigStore::new(config_path).load_or_default()?;
 
-        assert_eq!(config.wallpaper_source, WallpaperSource::RandomFavorites);
+        assert_eq!(config.change_mode, ChangeMode::RandomFavorites);
         assert!(config.start_at_login);
         Ok(())
     }

@@ -1,5 +1,5 @@
 use std::{
-    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
     fs,
     num::NonZeroU16,
     path::{Path, PathBuf},
@@ -8,7 +8,7 @@ use std::{
 use jiff::Timestamp;
 
 use crate::core::{
-    Result, SpotlitError,
+    ChangeMode, ImageQuality, Provider, Result, SpotlitError,
     config::{backup_invalid_json, write_json_file},
     fs_utils::remove_file_if_exists,
     model::{
@@ -70,6 +70,21 @@ impl WallpaperLibrary {
             needs_save |= library.state.last_applied.is_some();
         }
         needs_save |= library.normalize_loaded_wallpapers() > 0;
+        if let Some(id) = library.state.legacy_daily.take() {
+            let provider = library
+                .state
+                .wallpapers
+                .get(&id)
+                .map(|w| w.provider)
+                .filter(|p| *p != Provider::Local)
+                .unwrap_or(Provider::NATIVE);
+            library
+                .state
+                .daily_by_provider
+                .entry(provider)
+                .or_insert(id);
+            needs_save = true;
+        }
         let maintenance = library.prune_missing_files();
         needs_save |= maintenance.has_changes();
 
@@ -86,6 +101,7 @@ impl WallpaperLibrary {
     pub fn upsert_many(
         &mut self,
         scanned: Vec<ScannedWallpaper>,
+        provider: Provider,
     ) -> Result<crate::core::ScanReport> {
         let mut inserted = 0;
         let mut updated = 0;
@@ -93,6 +109,9 @@ impl WallpaperLibrary {
         for item in scanned {
             let now = Timestamp::now();
             if let Some(existing) = self.state.wallpapers.get_mut(&item.id) {
+                if existing.provider == Provider::Local {
+                    existing.provider = provider;
+                }
                 let preserve_named_cache =
                     existing.sha256 == item.sha256 && existing.cached_path.exists();
                 let scanned_cached_path = item.cached_path;
@@ -130,7 +149,7 @@ impl WallpaperLibrary {
 
                 updated += 1;
             } else {
-                self.insert_scanned(item, SpotlightMetadata::default(), now, now);
+                self.insert_scanned(item, provider, SpotlightMetadata::default(), now, now);
                 inserted += 1;
             }
         }
@@ -243,6 +262,28 @@ impl WallpaperLibrary {
     fn normalize_loaded_wallpapers(&mut self) -> usize {
         let mut normalized = 0;
         for wallpaper in self.state.wallpapers.values_mut() {
+            if wallpaper.provider == Provider::Local {
+                let metadata = &wallpaper.spotlight;
+                let parent = wallpaper.source_path.parent().and_then(Path::file_name);
+                if metadata
+                    .content_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("/th?id=OHR."))
+                    || (parent == Some("bing".as_ref()) && metadata.spotlight_id.is_some())
+                {
+                    wallpaper.provider = Provider::Bing;
+                    normalized += 1;
+                } else if metadata.spotlight_id.is_some()
+                    || wallpaper.source_path.components().any(|part| {
+                        part.as_os_str().to_str().is_some_and(|name| {
+                            name.starts_with("Microsoft.Windows.ContentDeliveryManager_")
+                        })
+                    })
+                {
+                    wallpaper.provider = Provider::Spotlight;
+                    normalized += 1;
+                }
+            }
             if wallpaper.last_seen_at.is_none() {
                 wallpaper.last_seen_at = Some(wallpaper.discovered_at);
                 normalized += 1;
@@ -324,13 +365,55 @@ impl WallpaperLibrary {
             .collect()
     }
 
-    pub fn rotation_candidate(&self, favorites_only: bool) -> Option<Wallpaper> {
-        self.state
-            .wallpapers
-            .values()
-            .filter(|wallpaper| !favorites_only || wallpaper.is_favorite())
-            .min_by(|left, right| sync_rotation_order(left, right))
-            .cloned()
+    pub fn rotation_candidate(
+        &self,
+        favorites_only: bool,
+        providers: &BTreeSet<Provider>,
+    ) -> Option<Wallpaper> {
+        let started = if favorites_only {
+            self.state.favorites_started_at
+        } else {
+            self.state.rotation_started_at
+        };
+        let last = self.last_applied().map(|applied| &applied.id);
+        let mut groups = BTreeMap::<Provider, Vec<&Wallpaper>>::new();
+        let mut unplayed = 0;
+        for wallpaper in self.state.wallpapers.values() {
+            let eligible = if favorites_only {
+                wallpaper.is_favorite()
+            } else {
+                providers.contains(&wallpaper.provider)
+            };
+            if !eligible || !wallpaper.cached_path.is_file() {
+                continue;
+            }
+            // A round starts only after a successful application. Failed attempts consume nothing.
+            let fresh = wallpaper.last_synced_at.is_none() || wallpaper.last_synced_at < started;
+            if fresh {
+                if unplayed == 0 {
+                    groups.clear();
+                }
+                unplayed += 1;
+            } else if unplayed > 0 {
+                continue;
+            }
+            groups
+                .entry(wallpaper.provider)
+                .or_default()
+                .push(wallpaper);
+        }
+        // Give each remaining source a chance, independent of the size of its archive.
+        if let Some(last) = last.and_then(|id| self.state.wallpapers.get(id)) {
+            if groups.len() > 1 {
+                groups.remove(&last.provider);
+            } else if let Some(group) = groups.get_mut(&last.provider)
+                && group.len() > 1
+            {
+                group.retain(|w| w.id != last.id);
+            }
+        }
+        let group = fastrand::choice(groups.values())?;
+        fastrand::choice(group.iter().copied()).cloned()
     }
 
     pub fn latest_rotation_sync_at(&self, favorites_only: bool) -> Option<Timestamp> {
@@ -346,15 +429,23 @@ impl WallpaperLibrary {
         self.list().into_iter().next()
     }
 
-    pub fn daily_wallpaper(&self) -> Option<Wallpaper> {
+    pub fn daily_wallpaper(&self, provider: Provider) -> Option<Wallpaper> {
         self.state
-            .daily_wallpaper_id
-            .as_ref()
+            .daily_by_provider
+            .get(&provider)
             .and_then(|id| self.get(id))
     }
 
-    pub fn set_daily_wallpaper(&mut self, id: WallpaperId) {
-        self.state.daily_wallpaper_id = Some(id);
+    pub fn set_daily_wallpaper(&mut self, provider: Provider, id: WallpaperId) -> bool {
+        if self.state.daily_by_provider.get(&provider) == Some(&id) {
+            return false;
+        }
+        self.state.daily_by_provider.insert(provider, id);
+        true
+    }
+
+    pub fn clear_daily_wallpaper(&mut self, provider: Provider) -> bool {
+        self.state.daily_by_provider.remove(&provider).is_some()
     }
 
     pub fn last_applied(&self) -> Option<&AppliedWallpaper> {
@@ -367,16 +458,18 @@ impl WallpaperLibrary {
 
     pub fn remove(&mut self, id: &WallpaperId) -> Option<Wallpaper> {
         let removed = self.state.wallpapers.remove(id)?;
+        self.state.daily_by_provider.retain(|_, daily| daily != id);
         self.state
             .dismissed
             .insert(id.clone(), provider_key(&removed.spotlight));
         Some(removed)
     }
 
-    pub fn known_bing_slugs(&self) -> std::collections::HashSet<&str> {
+    pub fn known_bing_slugs(&self, quality: ImageQuality) -> std::collections::HashSet<&str> {
         self.state
             .wallpapers
             .values()
+            .filter(|w| w.matches_quality(quality))
             .filter_map(|w| w.spotlight.content_id.as_deref())
             .chain(
                 self.state
@@ -397,6 +490,7 @@ impl WallpaperLibrary {
     pub fn insert_scanned(
         &mut self,
         item: ScannedWallpaper,
+        provider: Provider,
         metadata: SpotlightMetadata,
         date: Timestamp,
         seen_at: Timestamp,
@@ -405,6 +499,7 @@ impl WallpaperLibrary {
             item.id.clone(),
             Wallpaper {
                 id: item.id,
+                provider,
                 source_path: item.source_path,
                 cached_path: item.cached_path,
                 thumbnail_path: item.thumbnail_path,
@@ -422,21 +517,38 @@ impl WallpaperLibrary {
         );
     }
 
-    pub fn discovery_filter(
-        &self,
+    pub fn discovery_filter<'a>(
+        &'a self,
         metadata: Option<&SpotlightMetadata>,
-    ) -> impl Fn(&WallpaperId) -> bool {
-        let dismissed_source = metadata.and_then(provider_key).is_some_and(|key| {
+    ) -> impl Fn(&WallpaperId) -> bool + use<'a> {
+        let dismissed_source = metadata.is_some_and(|m| self.dismissed(m));
+        move |id| {
+            self.state.wallpapers.contains_key(id)
+                || (!dismissed_source && !self.state.dismissed.contains_key(id))
+        }
+    }
+
+    pub fn dismissed(&self, metadata: &SpotlightMetadata) -> bool {
+        provider_key(metadata).is_some_and(|key| {
             let requested_slug = provider_bing_slug(&key);
             self.state.dismissed.values().flatten().any(|value| {
                 value == &key
                     || (requested_slug.is_some() && provider_bing_slug(value) == requested_slug)
             })
-        });
-        move |id| {
-            self.state.wallpapers.contains_key(id)
-                || (!dismissed_source && !self.state.dismissed.contains_key(id))
-        }
+        })
+    }
+
+    pub fn known_image(&self, content_id: &str, quality: ImageQuality) -> Option<WallpaperId> {
+        self.state
+            .wallpapers
+            .values()
+            .filter(|w| {
+                w.spotlight.content_id.as_deref() == Some(content_id)
+                    && w.matches_quality(quality)
+                    && w.cached_path.is_file()
+            })
+            .max_by_key(|w| u64::from(w.width) * u64::from(w.height))
+            .map(|w| w.id.clone())
     }
 
     pub fn allow_import(&mut self, id: &WallpaperId) {
@@ -468,7 +580,11 @@ impl WallpaperLibrary {
         })
     }
 
-    pub fn mark_synced(&mut self, id: &WallpaperId) -> Result<crate::core::SyncReport> {
+    pub fn mark_synced(
+        &mut self,
+        id: &WallpaperId,
+        mode: ChangeMode,
+    ) -> Result<crate::core::SyncReport> {
         let wallpaper = self
             .state
             .wallpapers
@@ -476,6 +592,17 @@ impl WallpaperLibrary {
             .ok_or_else(|| SpotlitError::WallpaperNotFound(id.to_string()))?;
 
         let synced_at = Timestamp::now();
+        let started = match mode {
+            ChangeMode::RandomLibrary => Some(&mut self.state.rotation_started_at),
+            ChangeMode::RandomFavorites => Some(&mut self.state.favorites_started_at),
+            _ => None,
+        };
+        if let Some(started) = started
+            && wallpaper.last_synced_at.is_some()
+            && wallpaper.last_synced_at >= *started
+        {
+            *started = Some(synced_at);
+        }
         wallpaper.last_synced_at = Some(synced_at);
         self.state.last_applied = Some(AppliedWallpaper {
             id: id.clone(),
@@ -515,19 +642,4 @@ fn remove_distinct_file_if_exists(path: &Path, retained_path: &Path) -> Result<(
         remove_file_if_exists(path)?;
     }
     Ok(())
-}
-
-fn sync_rotation_order(left: &Wallpaper, right: &Wallpaper) -> Ordering {
-    match (left.last_synced_at, right.last_synced_at) {
-        (None, Some(_)) => Ordering::Less,
-        (Some(_), None) => Ordering::Greater,
-        (Some(left_synced_at), Some(right_synced_at)) => left_synced_at
-            .cmp(&right_synced_at)
-            .then_with(|| right.seen_at().cmp(&left.seen_at()))
-            .then_with(|| left.id.cmp(&right.id)),
-        (None, None) => right
-            .seen_at()
-            .cmp(&left.seen_at())
-            .then_with(|| left.id.cmp(&right.id)),
-    }
 }

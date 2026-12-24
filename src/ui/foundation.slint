@@ -27,6 +27,17 @@ export component Rule inherits Rectangle {
   background: SpotlitTheme.border_subtle(root.dark-theme);
 }
 
+export component SidePanel inherits Rectangle {
+  in property <bool> dark-theme;
+  horizontal-stretch: 0;
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: SpotlitTheme.border_subtle(root.dark-theme);
+  background: SpotlitTheme.surface(root.dark-theme);
+  clip: true;
+  @children
+}
+
 export component SettingsSection inherits VerticalLayout {
   in property <string> title;
   in property <string> context;
@@ -120,6 +131,8 @@ export component ActionFocus inherits FocusScope {
 
 export component Button inherits Rectangle {
   forward-focus: key-focus;
+  out property <bool> focused: key-focus.has-focus;
+  out property <bool> engaged: key-focus.has-focus || touch.has-hover || touch.pressed;
   in property <image> icon;
   in property <string> text;
   in property <string> assistive-label: root.text;
@@ -246,6 +259,7 @@ export component RemovalConfirmation inherits VerticalLayout {
   in property <string> question;
   in property <string> subject;
   in property <string> confirm-label;
+  in property <length> confirm-width: 216px;
   in property <length> cancel-width: 194px;
   in property <bool> dark-theme;
   in property <bool> enabled: true;
@@ -257,6 +271,9 @@ export component RemovalConfirmation inherits VerticalLayout {
   accessible-label: root.question;
   accessible-description: root.subject;
   init => { cancel.focus(); }
+  public function cycle-focus() {
+    if root.enabled && cancel.focused { confirm.focus(); } else { cancel.focus(); }
+  }
 
   Heading {
     text: root.question;
@@ -275,9 +292,9 @@ export component RemovalConfirmation inherits VerticalLayout {
     spacing: 8px;
     height: 34px;
     // Cancel takes the old action's place, so a second click cannot confirm.
-    Button {
+    confirm := Button {
       accessible-id: root.id-prefix + "-confirm";
-      width: min(216px, root.width - root.cancel-width - 8px);
+      width: min(root.confirm-width, root.width - root.cancel-width - 8px);
       text: root.confirm-label;
       assistive-description: root.question + " " + root.subject;
       enabled: root.enabled;
@@ -436,6 +453,8 @@ export component IconButton inherits Rectangle {
   in property <bool> busy: false;
   in property <bool> clickable-while-busy: false;
   in property <bool> show-tooltip: true;
+  in property <bool> focus-on-click: true;
+  out property <bool> engaged: key-focus.has-focus || touch.has-hover;
   callback clicked();
 
   private property <length> resolved-tooltip-x: root.tooltip-align-start
@@ -516,7 +535,7 @@ export component IconButton inherits Rectangle {
   touch := TouchArea {
     clicked => {
       if root.action-enabled {
-        key-focus.focus();
+        if root.focus-on-click { key-focus.focus(); }
         root.clicked();
       }
     }
@@ -558,10 +577,12 @@ export component PreviewToolButton inherits IconButton {
 }
 
 export component LibraryHeaderButton inherits IconButton {
-  width: 36px;
-  height: 36px;
+  in property <length> size: 34px;
+  width: root.size;
+  height: root.size;
   quiet: true;
   show-tooltip: false;
+  Tooltip { text: @markdown("\{root.tooltip}"); }
 }
 
 export component ModalHeaderButton inherits IconButton {
@@ -928,24 +949,19 @@ export component FavoriteButton inherits Rectangle {
   in property <bool> checked: false;
   in property <bool> enabled: true;
   in property <bool> busy: false;
-  in property <bool> clickable-while-busy: false;
+  in property <bool> quiet: false;
   in property <bool> dark-theme: false;
-  in property <length> tooltip-height: 24px;
-  in property <length> tooltip-gap: 5px;
-  in property <bool> tooltip-above: false;
-  private property <string> action-label: root.checked ? @tr("Remove Favorite") : @tr("Add Favorite");
-  private property <string> tooltip-label: root.checked ? @tr("Remove") : @tr("Favorite");
-  private property <string> state-label: @tr("Favorite");
-  private property <length> tooltip-width: root.checked ? 62px : 68px;
-  private property <bool> action-enabled: root.enabled && (!root.busy || root.clickable-while-busy);
-  private property <bool> tooltip-active: root.action-enabled && touch.has-hover;
+  out property <bool> engaged: key-focus.has-focus || touch.has-hover;
+  private property <string> action-label: root.checked ? @tr("Remove from Favorites") : @tr("Add to Favorites");
+  private property <bool> action-enabled: root.enabled && !root.busy;
   callback toggled(bool);
 
+  Tooltip { text: @markdown("\{root.accessible-description}"); }
   accessible-role: button;
   accessible-enabled: root.action-enabled;
   accessible-checkable: true;
   accessible-checked: root.checked;
-  accessible-label: root.state-label;
+  accessible-label: @tr("Favorite");
   accessible-description: root.busy ? @tr("Favorite update in progress") : root.action-label;
   accessible-action-default => {
     if root.action-enabled {
@@ -957,7 +973,7 @@ export component FavoriteButton inherits Rectangle {
   height: 40px;
   horizontal-stretch: 0;
   border-radius: 6px;
-  border-width: 1px;
+  border-width: root.quiet ? 0px : 1px;
   border-color: root.busy
     ? SpotlitTheme.favorite_border(root.dark-theme)
     : !root.enabled
@@ -967,6 +983,7 @@ export component FavoriteButton inherits Rectangle {
       : (touch.has-hover ? SpotlitTheme.border_muted(root.dark-theme) : SpotlitTheme.border_subtle(root.dark-theme));
   background: root.busy
     ? SpotlitTheme.favorite_bg(root.dark-theme)
+    : root.quiet && !root.engaged ? SpotlitTheme.clear()
     : !root.enabled
     ? (root.checked ? SpotlitTheme.favorite_bg(root.dark-theme) : SpotlitTheme.surface_muted(root.dark-theme))
     : root.checked
@@ -978,10 +995,8 @@ export component FavoriteButton inherits Rectangle {
         : (touch.has-hover ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.surface_subtle(root.dark-theme)));
 
   Image {
-    x: (root.width - 18px) / 2;
-    y: (root.height - 18px) / 2;
-    width: 18px;
-    height: 18px;
+    width: root.width < 40px ? 15px : 18px;
+    height: self.width;
     source: root.checked ? @image-url("../../resources/icons/star-filled.svg") : @image-url("../../resources/icons/star.svg");
     image-fit: contain;
     accessible-role: none;
@@ -1018,15 +1033,6 @@ export component FavoriteButton inherits Rectangle {
     width: root.width - 2px;
     height: root.height - 2px;
     radius: 5px;
-    dark-theme: root.dark-theme;
-  }
-
-  if root.tooltip-active: TooltipLabel {
-    x: (root.width - root.tooltip-width) / 2;
-    y: root.tooltip-above ? 0px - root.tooltip-gap - root.tooltip-height : root.height + root.tooltip-gap;
-    width: root.tooltip-width;
-    tooltip-height: root.tooltip-height;
-    text: root.tooltip-label;
     dark-theme: root.dark-theme;
   }
 }
@@ -1067,6 +1073,8 @@ export component MetricRow inherits Rectangle {
 
 
 export component EmptyState inherits Rectangle {
+  in property <string> primary-action-id;
+  in property <string> secondary-action-id;
   in property <string> title;
   in property <string> body;
   in property <string> primary-action-text: "";
@@ -1085,7 +1093,7 @@ export component EmptyState inherits Rectangle {
   private property <bool> has-body: root.body != "";
   private property <bool> has-primary-action: root.primary-action-text != "";
   private property <bool> has-secondary-action: root.secondary-action-text != "";
-  private property <length> action-button-width: 94px;
+  in property <length> action-button-width: 94px;
   private property <length> action-button-height: 34px;
   private property <length> action-gap: 8px;
   private property <length> action-row-width: root.has-primary-action && root.has-secondary-action
@@ -1139,6 +1147,7 @@ export component EmptyState inherits Rectangle {
         spacing: root.action-gap;
 
         if root.has-primary-action: Button {
+          accessible-id: root.primary-action-id;
           text: root.primary-action-text;
           assistive-label: root.title + ": " + root.primary-action-text;
           enabled: root.primary-action-enabled;
@@ -1153,6 +1162,7 @@ export component EmptyState inherits Rectangle {
         }
 
         if root.has-secondary-action: Button {
+          accessible-id: root.secondary-action-id;
           text: root.secondary-action-text;
           assistive-label: root.title + ": " + root.secondary-action-text;
           enabled: root.secondary-action-enabled;

@@ -7,9 +7,9 @@ use std::{
 use jiff::Timestamp;
 
 use crate::core::{
-    AppConfig, AppPaths, AppliedWallpaper, ConfigStore, FavoriteUpdate, LibraryMaintenanceReport,
-    Result, ScanReport, SpotlightMetadata, SpotlightScanner, SpotlitError, SyncReport, Wallpaper,
-    WallpaperId, WallpaperLibrary, WallpaperSource, ensure_thumbnail,
+    AppConfig, AppPaths, AppliedWallpaper, ChangeMode, ConfigStore, FavoriteUpdate,
+    LibraryMaintenanceReport, Provider, Result, ScanReport, SpotlightMetadata, SpotlightScanner,
+    SpotlitError, SyncReport, Wallpaper, WallpaperId, WallpaperLibrary, ensure_thumbnail,
     fs_utils::remove_file_if_exists, spotlight::ScannedWallpaper,
     thumbnail::thumbnail_path_for_image,
 };
@@ -59,7 +59,7 @@ impl SpotlitCore {
     pub fn scan_spotlight_wallpapers(&mut self) -> Result<ScanReport> {
         let scanned = SpotlightScanner::new(&self.sources, &self.library.discovery_filter(None))
             .scan_into_cache(&self.paths.wallpaper_dir, &self.paths.thumbnail_dir)?;
-        let report = self.library.upsert_many(scanned)?;
+        let report = self.library.upsert_many(scanned, Provider::Spotlight)?;
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
         Ok(report)
@@ -71,7 +71,7 @@ impl SpotlitCore {
                 &self.paths.wallpaper_dir,
                 &self.paths.thumbnail_dir,
             )?;
-        let report = self.library.upsert_many(scanned)?;
+        let report = self.library.upsert_many(scanned, Provider::Spotlight)?;
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
         Ok(report)
@@ -150,25 +150,29 @@ impl SpotlitCore {
         self.library.list_favorites()
     }
 
-    pub fn wallpaper_rotation_candidate(&self, source: WallpaperSource) -> Option<Wallpaper> {
+    pub fn wallpaper_rotation_candidate(&self, source: ChangeMode) -> Option<Wallpaper> {
         match source {
-            WallpaperSource::DailyBing => self.daily_wallpaper(),
-            WallpaperSource::CurrentDesktop => self.current_wallpaper(),
-            WallpaperSource::RandomLibrary => self.library.rotation_candidate(false),
-            WallpaperSource::RandomFavorites => self.library.rotation_candidate(true),
+            ChangeMode::Daily => self.daily_wallpaper(),
+            ChangeMode::CurrentDesktop => self.current_wallpaper(),
+            ChangeMode::RandomLibrary | ChangeMode::RandomFavorites => {
+                self.library.rotation_candidate(
+                    source == ChangeMode::RandomFavorites,
+                    &self.config.rotation_providers,
+                )
+            }
         }
     }
 
-    pub fn latest_wallpaper_rotation_sync_at(&self, source: WallpaperSource) -> Option<Timestamp> {
+    pub fn latest_wallpaper_rotation_sync_at(&self, source: ChangeMode) -> Option<Timestamp> {
         match source {
-            WallpaperSource::DailyBing => self
+            ChangeMode::Daily => self
                 .daily_wallpaper()
                 .and_then(|wallpaper| wallpaper.last_synced_at),
-            WallpaperSource::CurrentDesktop => self
+            ChangeMode::CurrentDesktop => self
                 .current_wallpaper()
                 .and_then(|wallpaper| wallpaper.last_synced_at),
-            WallpaperSource::RandomLibrary => self.library.latest_rotation_sync_at(false),
-            WallpaperSource::RandomFavorites => self.library.latest_rotation_sync_at(true),
+            ChangeMode::RandomLibrary => self.library.latest_rotation_sync_at(false),
+            ChangeMode::RandomFavorites => self.library.latest_rotation_sync_at(true),
         }
     }
 
@@ -178,12 +182,32 @@ impl SpotlitCore {
     }
 
     pub fn daily_wallpaper(&self) -> Option<Wallpaper> {
-        self.library.daily_wallpaper()
+        let provider = if self.config.change_mode == ChangeMode::Daily {
+            self.config.daily_provider
+        } else {
+            Provider::NATIVE
+        };
+        if !self.config.sync_providers.contains(&provider) {
+            return None;
+        }
+        self.library.daily_wallpaper(provider).filter(|wallpaper| {
+            self.config.change_mode != ChangeMode::Daily
+                || wallpaper.matches_quality(self.config.image_quality)
+        })
     }
 
-    pub fn set_daily_wallpaper(&mut self, id: WallpaperId) -> Result<()> {
-        self.library.set_daily_wallpaper(id);
-        self.library.save()
+    pub fn set_daily_wallpaper(&mut self, provider: Provider, id: WallpaperId) -> Result<()> {
+        if self.library.set_daily_wallpaper(provider, id) {
+            self.library.save()?;
+        }
+        Ok(())
+    }
+
+    pub fn clear_daily_wallpaper(&mut self, provider: Provider) -> Result<()> {
+        if self.library.clear_daily_wallpaper(provider) {
+            self.library.save()?;
+        }
+        Ok(())
     }
 
     pub fn last_applied(&self) -> Option<&AppliedWallpaper> {
@@ -243,7 +267,7 @@ impl SpotlitCore {
             &self.paths.wallpaper_dir,
             &self.paths.thumbnail_dir,
         )?;
-        self.finish_import(scanned)
+        self.finish_import(scanned, Provider::Local)
     }
 
     pub fn import_wallpaper_file_deferred_thumbnail(
@@ -256,7 +280,7 @@ impl SpotlitCore {
                 &self.paths.wallpaper_dir,
                 &self.paths.thumbnail_dir,
             )?;
-        self.finish_import(scanned)
+        self.finish_import(scanned, Provider::Local)
     }
 
     pub fn history_slots(&self) -> usize {
@@ -273,7 +297,16 @@ impl SpotlitCore {
     }
 
     pub fn known_bing_slugs(&self) -> std::collections::HashSet<&str> {
-        self.library.known_bing_slugs()
+        self.library.known_bing_slugs(self.config.image_quality)
+    }
+
+    pub fn dismissed(&self, metadata: &SpotlightMetadata) -> bool {
+        self.library.dismissed(metadata)
+    }
+
+    pub fn known_image(&self, metadata: &SpotlightMetadata) -> Option<WallpaperId> {
+        self.library
+            .known_image(metadata.content_id.as_deref()?, self.config.image_quality)
     }
 
     pub fn import_bing_history(
@@ -292,24 +325,56 @@ impl SpotlitCore {
         if self.history_slots() == 0 || self.known_bing_slugs().contains(slug) {
             return Ok(false);
         }
+        self.import_online(path, Provider::Bing, metadata, date, false)
+    }
+
+    pub fn import_online(
+        &mut self,
+        path: &Path,
+        provider: Provider,
+        metadata: SpotlightMetadata,
+        date: Timestamp,
+        daily: bool,
+    ) -> Result<bool> {
+        if !daily && self.history_slots() == 0 {
+            return Ok(false);
+        }
+        if self.dismissed(&metadata) {
+            return Ok(false);
+        }
+        if let Some(id) = self.known_image(&metadata) {
+            // History may have finished importing today's image during a daily download.
+            if daily {
+                self.set_daily_wallpaper(provider, id)?;
+            }
+            return Ok(false);
+        }
         let Some(mut scanned) = SpotlightScanner::new(&[], &|id| self.library.new_history_hash(id))
             .scan_file_into_cache(path, &self.paths.wallpaper_dir, &self.paths.thumbnail_dir)?
         else {
             return Ok(false);
         };
         // Without a pinned daily image the library picks its newest seen timestamp.
-        let seen_at = self.current_wallpaper().map_or(date, |w| {
-            date.min(
-                w.seen_at()
-                    .saturating_sub(jiff::SignedDuration::from_secs(1))
-                    .unwrap_or(jiff::Timestamp::MIN),
-            )
-        });
+        let seen_at = if daily {
+            Timestamp::now()
+        } else {
+            self.current_wallpaper().map_or(date, |w| {
+                date.min(
+                    w.seen_at()
+                        .saturating_sub(jiff::SignedDuration::from_secs(1))
+                        .unwrap_or(jiff::Timestamp::MIN),
+                )
+            })
+        };
         let id = scanned.id.clone();
         scanned.source_path = scanned.cached_path.clone();
         self.library
-            .insert_scanned(scanned, metadata, date, seen_at);
+            .insert_scanned(scanned, provider, metadata, date, seen_at);
+        if daily {
+            self.library.set_daily_wallpaper(provider, id.clone());
+        }
         self.normalize_wallpaper_file_name(&id)?;
+        self.enforce_history_limit_in_place()?;
         self.library.save()?;
         Ok(true)
     }
@@ -319,21 +384,42 @@ impl SpotlitCore {
         path: &Path,
         metadata: Option<&SpotlightMetadata>,
     ) -> Result<Option<Wallpaper>> {
+        self.discover_provider_file(
+            path,
+            metadata,
+            if metadata.is_some() {
+                Provider::NATIVE
+            } else {
+                Provider::Local
+            },
+        )
+    }
+
+    pub fn discover_provider_file(
+        &mut self,
+        path: &Path,
+        metadata: Option<&SpotlightMetadata>,
+        provider: Provider,
+    ) -> Result<Option<Wallpaper>> {
         let scanned = SpotlightScanner::new(&[], &self.library.discovery_filter(metadata))
             .scan_file_into_cache_deferred_thumbnail(
                 path,
                 &self.paths.wallpaper_dir,
                 &self.paths.thumbnail_dir,
             )?;
-        self.finish_import(scanned)
+        self.finish_import(scanned, provider)
     }
 
-    fn finish_import(&mut self, scanned: Option<ScannedWallpaper>) -> Result<Option<Wallpaper>> {
+    fn finish_import(
+        &mut self,
+        scanned: Option<ScannedWallpaper>,
+        provider: Provider,
+    ) -> Result<Option<Wallpaper>> {
         let Some(scanned) = scanned else {
             return Ok(None);
         };
         let id = scanned.id.clone();
-        self.library.upsert_many(vec![scanned])?;
+        self.library.upsert_many(vec![scanned], provider)?;
         self.library.allow_import(&id);
         self.enforce_history_limit_in_place()?;
         self.library.save()?;
@@ -464,7 +550,7 @@ impl SpotlitCore {
     }
 
     pub fn record_lock_screen_sync(&mut self, id: &WallpaperId) -> Result<SyncReport> {
-        let report = self.library.mark_synced(id)?;
+        let report = self.library.mark_synced(id, self.config.change_mode)?;
         let removed = self
             .library
             .enforce_history_limit(Some(id), self.config.max_history_wallpapers)?;

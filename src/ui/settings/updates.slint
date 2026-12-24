@@ -1,53 +1,24 @@
-import { LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { ProgressIndicator } from "std-widgets.slint";
 import { BodyText, Button, SettingRow, SettingsSection, ToggleRow } from "../foundation.slint";
 import { UpdateAction, UpdateStatus, UpdateTransfer } from "../models.slint";
-import { ChoiceField, SettingsPageLayout, SettingsMetrics } from "controls.slint";
+import { SettingsPageLayout, SettingsMetrics } from "controls.slint";
 
 export component UpdatesPage inherits SettingsPageLayout {
   in property <bool> external-action-pending: false;
   in property <string> external-action-key: "";
   in property <bool> automatic-update-checks-enabled: true;
-  in property <string> update-proxy-mode: "environment";
-  in property <string> update-proxy-url: "";
-  private property <string> proxy-draft-mode: root.update-proxy-mode;
-  private property <string> proxy-draft-url: root.update-proxy-url;
-  out property <bool> proxy-dirty: root.proxy-draft-mode != root.update-proxy-mode || root.proxy-draft-url != root.update-proxy-url;
-  private property <bool> can-save-proxy: root.controls-enabled && root.proxy-dirty && (root.proxy-draft-mode != "custom" || root.proxy-draft-url != "");
-  in-out property <bool> confirm-close;
-  callback close-requested();
-  callback edit-resumed();
-
-  function save-proxy() {
-    if root.can-save-proxy {
-      root.update-proxy-saved(root.proxy-draft-mode, root.proxy-draft-url);
-    }
-  }
-
-  function discard-proxy() {
-    let close = root.confirm-close;
-    root.proxy-draft-mode = root.update-proxy-mode;
-    root.proxy-draft-url = root.update-proxy-url;
-    root.confirm-close = false;
-    if close { root.close-requested(); }
-    else { root.edit-resumed(); }
-  }
-
-  changed visible => { if !root.visible { root.confirm-close = false; } }
-  changed proxy-dirty => { if !root.proxy-dirty { root.confirm-close = false; } }
-  changed update-proxy-mode => { root.proxy-draft-mode = root.update-proxy-mode; }
-  changed update-proxy-url => { root.proxy-draft-url = root.update-proxy-url; }
+  in property <bool> proxy-dirty;
   in property <string> update-status-text: "Not checked";
   in property <UpdateStatus> update-status-kind: UpdateStatus.not-checked;
   in property <UpdateTransfer> update-transfer;
   in property <UpdateAction> update-action-kind: UpdateAction.check;
   callback automatic-update-checks-changed(bool);
-  callback update-proxy-saved(string, string);
   callback update-check-requested();
   callback update-action-requested();
   private property <bool> working: root.update-status-kind == UpdateStatus.checking
     || root.update-status-kind == UpdateStatus.downloading || root.update-status-kind == UpdateStatus.installing;
 
-  if root.visible: SettingsSection {
+  SettingsSection {
     width: root.page-width;
     title: @tr("Version and updates");
     dark-theme: root.dark-theme;
@@ -129,91 +100,6 @@ export component UpdatesPage inherits SettingsPageLayout {
           text: root.update-transfer.speed;
           horizontal-alignment: right;
           dark-theme: root.dark-theme;
-        }
-      }
-    }
-  }
-
-  if root.visible: SettingsSection {
-    width: root.page-width;
-    title: @tr("Network proxy");
-    dark-theme: root.dark-theme;
-
-    SettingRow {
-      label: @tr("Proxy for updates");
-      dark-theme: root.dark-theme;
-
-      ChoiceField {
-        accessible-id: "proxy-mode";
-        accessible-label: @tr("Proxy for updates");
-        enabled: root.controls-enabled;
-        model: [@tr("Environment"), @tr("Direct"), @tr("HTTP Proxy")];
-        current-index: root.proxy-draft-mode == "custom" ? 2 : root.proxy-draft-mode == "direct" ? 1 : 0;
-        selected => {
-          root.proxy-draft-mode = self.current-index == 2 ? "custom" : self.current-index == 1 ? "direct" : "environment";
-        }
-      }
-    }
-
-    if root.proxy-draft-mode == "custom": SettingRow {
-      label: @tr("Address");
-      dark-theme: root.dark-theme;
-
-      LineEdit {
-        accessible-id: "proxy-address";
-        text <=> root.proxy-draft-url;
-        placeholder-text: "http://127.0.0.1:7890";
-        accessible-label: @tr("HTTP Proxy Address");
-        enabled: root.controls-enabled;
-        width: SettingsMetrics.field-width;
-        height: 34px;
-        accepted => { root.save-proxy(); }
-      }
-    }
-
-    if root.proxy-dirty: VerticalLayout {
-      spacing: 8px;
-      BodyText {
-        accessible-id: "proxy-unsaved";
-        accessible-role: text;
-        text: root.confirm-close ? @tr("Save proxy changes before closing settings?")
-          : root.proxy-draft-mode == "custom" && root.proxy-draft-url == ""
-            ? @tr("Enter a proxy address to save your changes.")
-            : @tr("Unsaved proxy changes. Save before checking or downloading updates.");
-        height: self.preferred-height;
-        wrap: word-wrap;
-        horizontal-alignment: right;
-        font-weight: root.confirm-close ? 600 : 400;
-        dark-theme: root.dark-theme;
-      }
-      HorizontalLayout {
-        alignment: end;
-        spacing: 8px;
-        if root.confirm-close: Button {
-          accessible-id: "proxy-cancel";
-          text: @tr("Cancel");
-          width: 100px;
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          clicked => { root.confirm-close = false; root.edit-resumed(); }
-        }
-        Button {
-          accessible-id: "proxy-discard";
-          text: @tr("Discard");
-          width: 110px;
-          enabled: root.controls-enabled;
-          dark-theme: root.dark-theme;
-          clicked => { root.discard-proxy(); }
-        }
-        Button {
-          accessible-id: "proxy-save";
-          text: root.confirm-close ? @tr("Save and close") : @tr("Save");
-          assistive-label: root.confirm-close ? self.text : @tr("Save Update Proxy");
-          width: root.confirm-close ? 180px : 110px;
-          enabled: root.can-save-proxy;
-          primary: true;
-          dark-theme: root.dark-theme;
-          clicked => { root.save-proxy(); }
         }
       }
     }

@@ -1,6 +1,5 @@
 #![cfg(target_os = "linux")]
 
-mod bing;
 mod desktop_wallpaper;
 pub(super) mod display;
 mod file_dialog;
@@ -12,8 +11,6 @@ mod single_instance;
 mod startup;
 mod theme;
 
-pub(super) use bing::localized_captions;
-pub use bing::{bing_wallpaper_dir, refresh_bing_wallpapers};
 pub use desktop_wallpaper::{GnomeLockScreen, current_desktop_wallpaper};
 pub use file_dialog::{pick_export_image_path, pick_wallpaper_image};
 pub use gnome_extension::{

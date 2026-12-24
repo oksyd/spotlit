@@ -1,4 +1,5 @@
 pub(crate) mod history;
+mod online;
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
@@ -7,9 +8,9 @@ use std::{
 };
 
 use crate::core::{
-    AppConfig, DesktopSpotlightCreative, LanguageMode, SchedulerDecision, SchedulerSettings,
-    SpotlightMetadata, SpotlitCore, SpotlitError, ThemeMode, Wallpaper, WallpaperId,
-    WallpaperSource, normalized_history_limit,
+    AppConfig, ChangeMode, DesktopSpotlightCreative, LanguageMode, Provider, ProviderSetting,
+    SchedulerDecision, SchedulerSettings, SpotlightMetadata, SpotlitCore, SpotlitError, ThemeMode,
+    Wallpaper, WallpaperId, normalized_history_limit,
 };
 
 use crate::{
@@ -21,7 +22,9 @@ use crate::{
     },
 };
 
-pub use crate::worker_event::{CommandFailure, SettingsSnapshot, Snapshot, WorkerEvent};
+pub use crate::worker_event::{
+    CommandFailure, FeedStatus, SettingsSnapshot, Snapshot, WorkerEvent,
+};
 pub use crate::worker_runtime::WorkerHandle;
 
 type WorkerResult<T> = Result<T, WorkerError>;
@@ -31,10 +34,11 @@ const THUMBNAIL_WARM_BATCH_SIZE: usize = 8;
 enum WorkerError {
     CoreLockPoisoned,
     Operation(String),
+    NetworkTimeout(String),
     UnknownLockScreenBlurMode(String),
     UnknownLockScreenDisplayMode(String),
     UnknownLanguage(String),
-    UnknownWallpaperSource(String),
+    UnknownChangeMode(String),
     UnknownTheme(String),
 }
 
@@ -52,7 +56,9 @@ impl fmt::Display for WorkerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CoreLockPoisoned => formatter.write_str("core worker lock was poisoned"),
-            Self::Operation(message) => formatter.write_str(message),
+            Self::Operation(message) | Self::NetworkTimeout(message) => {
+                formatter.write_str(message)
+            }
             Self::UnknownLockScreenBlurMode(mode) => {
                 write!(formatter, "unknown lock screen blur mode: {mode}")
             }
@@ -62,7 +68,7 @@ impl fmt::Display for WorkerError {
             Self::UnknownLanguage(language) => {
                 write!(formatter, "unknown interface language: {language}")
             }
-            Self::UnknownWallpaperSource(source) => {
+            Self::UnknownChangeMode(source) => {
                 write!(formatter, "unknown wallpaper source: {source}")
             }
             Self::UnknownTheme(theme) => write!(formatter, "unknown theme mode: {theme}"),
@@ -72,12 +78,16 @@ impl fmt::Display for WorkerError {
 
 impl From<SpotlitError> for WorkerError {
     fn from(error: SpotlitError) -> Self {
-        Self::operation(error)
+        match error {
+            SpotlitError::NetworkTimeout(message) => Self::NetworkTimeout(message),
+            other => Self::operation(other),
+        }
     }
 }
 
 #[derive(Clone)]
 pub struct Worker {
+    feeds: Arc<Mutex<online::Refreshes>>,
     core: WorkerCore,
     lock_screen: Arc<dyn LockScreenService>,
     platform: Arc<dyn PlatformServices>,
@@ -154,6 +164,7 @@ impl Worker {
         platform: Arc<dyn PlatformServices>,
     ) -> Self {
         Self {
+            feeds: Default::default(),
             core: WorkerCore::Eager(core),
             lock_screen,
             platform,
@@ -167,6 +178,7 @@ impl Worker {
         platform: Arc<dyn PlatformServices>,
     ) -> Self {
         Self {
+            feeds: Default::default(),
             core: WorkerCore::Lazy(Arc::new(Mutex::new(LazyCore {
                 paths,
                 sources,
@@ -202,22 +214,72 @@ impl Worker {
             Command::OpenWallpaperInfo { id } => {
                 self.handle_open_wallpaper_info(WallpaperId::new(id))
             }
-            Command::RevealCurrentImage => self.handle_reveal_current(),
             Command::RevealWallpaper { id } => self.handle_reveal_wallpaper(WallpaperId::new(id)),
             Command::RemoveWallpaper { id } => self.handle_remove_wallpaper(WallpaperId::new(id)),
             Command::Scan | Command::RefreshSources => self.handle_scan(),
-            Command::SyncCurrent => self.handle_sync_current(),
             Command::SyncWallpaper { id } => self.handle_sync_wallpaper(WallpaperId::new(id)),
             Command::WarmThumbnails => self.handle_warm_thumbnails(),
             Command::SetAutoSync(enabled) => self.handle_set_auto_sync(enabled),
+            Command::SetProvider {
+                provider,
+                setting,
+                enabled,
+            } => {
+                if setting != ProviderSetting::Proxy {
+                    return self
+                        .update_sources(|config| config.set_provider(provider, setting, enabled));
+                }
+                if !provider.is_online() {
+                    return Err(WorkerError::message("Only online sources support a proxy"));
+                }
+                if enabled
+                    && self
+                        .inspect_core(|core| Ok(core.config().update_proxy.url.trim().is_empty()))?
+                {
+                    return Err(WorkerError::message("Invalid HTTP proxy address"));
+                }
+                self.update_config(
+                    |config| config.set_provider(provider, setting, enabled),
+                    "Settings saved",
+                )
+            }
+            Command::SetDailyProvider(provider) => self.update_sources(|config| {
+                if provider.is_online() && config.sync_providers.contains(&provider) {
+                    config.daily_provider = provider;
+                }
+            }),
             Command::SetAutomaticUpdateChecks(enabled) => self.update_config(
                 |config| config.automatic_update_checks = enabled,
                 "Update setting saved",
             ),
-            Command::SetUpdateProxy { mode, url } => {
+            Command::SetNetworkProxy {
+                mode,
+                url,
+                enable_for,
+            } => {
+                if enable_for.is_some_and(|provider| !provider.is_online()) {
+                    return Err(WorkerError::message("Only online sources support a proxy"));
+                }
+                if url.trim().is_empty()
+                    && (enable_for.is_some()
+                        || self
+                            .inspect_core(|core| Ok(!core.config().proxy_providers.is_empty()))?)
+                {
+                    return Err(WorkerError::message("Invalid HTTP proxy address"));
+                }
                 let proxy = crate::update::parse_update_proxy(&mode, &url)
                     .map_err(WorkerError::operation)?;
-                self.update_config(|config| config.update_proxy = proxy, "Update proxy saved")
+                self.update_config(
+                    |config| {
+                        if let Some(provider) = enable_for {
+                            config.update_proxy.url = proxy.url;
+                            config.set_provider(provider, ProviderSetting::Proxy, true);
+                        } else {
+                            config.update_proxy = proxy;
+                        }
+                    },
+                    "Network proxy saved",
+                )
             }
             Command::SetFavorite { id, favorite } => {
                 self.handle_set_favorite(WallpaperId::new(id), favorite)
@@ -253,12 +315,19 @@ impl Worker {
             Command::SetLockScreenIntegrationEnabled(enabled) => {
                 self.handle_set_lock_screen_integration_enabled(enabled)
             }
-            Command::SetWallpaperSource(source) => {
-                let source = parse_wallpaper_source(&source)?;
-                self.update_config(
-                    |config| config.wallpaper_source = source,
-                    "Wallpaper source saved",
-                )
+            Command::SetChangeMode(source) => {
+                let source = parse_change_mode(&source)?;
+                self.update_sources(|config| {
+                    config.change_mode = source;
+                    if source == ChangeMode::Daily
+                        && !config.sync_providers.contains(&config.daily_provider)
+                    {
+                        let first = config.online_providers().next();
+                        if let Some(provider) = first {
+                            config.daily_provider = provider;
+                        }
+                    }
+                })
             }
             Command::SetStartAtLogin(enabled) => self.handle_set_start_at_login(enabled),
             Command::SetSyncInterval(minutes) => self.update_config(
@@ -270,18 +339,18 @@ impl Worker {
                 config.caption_language = language;
                 core.update_config(config).map_err(WorkerError::operation)?;
                 #[cfg(target_os = "linux")]
-                self.refresh_captions(core)
+                core.refresh_lock_screen_captions(&Default::default())
                     .map_err(WorkerError::operation)?;
                 Ok(WorkerEvent::ConfigUpdated(
                     "Settings saved".into(),
                     self.settings_snapshot(core),
                 ))
             }),
-            Command::SetBingHistoryDays(days) => {
-                self.update_config(|config| config.bing_history_days = days, "Settings saved")
+            Command::SetHistoryDays(days) => {
+                self.update_config(|config| config.history_days = days, "Settings saved")
             }
-            Command::SetBingQuality(quality) => {
-                self.update_config(|config| config.bing_quality = quality, "Settings saved")
+            Command::SetImageQuality(quality) => {
+                self.update_config(|config| config.image_quality = quality, "Settings saved")
             }
             Command::SetTheme(theme) => {
                 let theme = parse_theme_mode(&theme)?;
@@ -487,20 +556,6 @@ impl Worker {
         ))
     }
 
-    fn handle_reveal_current(&self) -> WorkerResult<WorkerEvent> {
-        let image_path = self.inspect_core(|core| {
-            let current = core
-                .current_wallpaper()
-                .ok_or_else(|| WorkerError::message("no wallpaper has been discovered yet"))?;
-            Ok(current.best_image_path().to_path_buf())
-        })?;
-
-        self.platform
-            .reveal_path(&image_path)
-            .map_err(WorkerError::operation)?;
-        Ok(WorkerEvent::OpenedPath("Opened current image".to_string()))
-    }
-
     fn handle_open_wallpaper_info(&self, id: WallpaperId) -> WorkerResult<WorkerEvent> {
         let info_url = self.inspect_core(|core| {
             let wallpaper = core
@@ -546,16 +601,25 @@ impl Worker {
 
     fn handle_scan(&self) -> WorkerResult<WorkerEvent> {
         self.with_core(|core| {
-            let report = core
-                .scan_spotlight_wallpapers_deferred_thumbnails()
-                .map_err(WorkerError::operation)?;
-            let desktop_spotlight_creatives =
-                self.desktop_spotlight_creatives(core.config().bing_quality);
+            let scan_desktop =
+                !cfg!(windows) || core.config().sync_providers.contains(&Provider::Spotlight);
+            let report = if scan_desktop {
+                core.scan_spotlight_wallpapers_deferred_thumbnails()
+                    .map_err(WorkerError::operation)?
+            } else {
+                Default::default()
+            };
+            let desktop_spotlight_creatives = self.desktop_spotlight_creatives(core.config());
 
-            self.import_desktop_spotlight_creatives(core, &desktop_spotlight_creatives);
+            self.import_desktop_spotlight_creatives(
+                core,
+                Provider::NATIVE,
+                &desktop_spotlight_creatives,
+            );
 
-            if let Err(error) =
-                self.import_current_desktop_wallpaper(core, &desktop_spotlight_creatives)
+            if scan_desktop
+                && let Err(error) =
+                    self.import_current_desktop_wallpaper(core, &desktop_spotlight_creatives)
             {
                 tracing::warn!(
                     error = %error,
@@ -610,12 +674,6 @@ impl Worker {
                 Ok(WorkerEvent::AutoSyncIdle)
             }
         })
-    }
-
-    fn handle_sync_current(&self) -> WorkerResult<WorkerEvent> {
-        let prepared = self.with_core(|core| self.prepare_current_desktop_sync(core))?;
-
-        self.apply_prepared_sync(prepared)
     }
 
     fn handle_sync_wallpaper(&self, id: WallpaperId) -> WorkerResult<WorkerEvent> {
@@ -730,11 +788,11 @@ impl Worker {
                 sync_interval_minutes: config.sync_interval_minutes,
             };
 
-            match config.wallpaper_source {
-                WallpaperSource::DailyBing => self.prepare_daily_auto_sync(core),
-                WallpaperSource::CurrentDesktop => self.prepare_current_desktop_auto_sync(core),
-                WallpaperSource::RandomLibrary | WallpaperSource::RandomFavorites => {
-                    self.prepare_rotation_auto_sync(core, &settings, config.wallpaper_source)
+            match config.change_mode {
+                ChangeMode::Daily => self.prepare_daily_auto_sync(core),
+                ChangeMode::CurrentDesktop => self.prepare_current_desktop_auto_sync(core),
+                ChangeMode::RandomLibrary | ChangeMode::RandomFavorites => {
+                    self.prepare_rotation_auto_sync(core, &settings, config.change_mode)
                 }
             }
         })?;
@@ -746,18 +804,20 @@ impl Worker {
     }
 
     fn prepare_immediate_auto_sync(&self, core: &mut SpotlitCore) -> WorkerResult<PreparedSync> {
-        match core.config().wallpaper_source {
-            WallpaperSource::DailyBing => {
-                let creatives = self.desktop_spotlight_creatives(core.config().bing_quality);
-                self.import_desktop_spotlight_creatives(core, &creatives);
-                let wallpaper = core.daily_wallpaper().ok_or_else(|| {
-                    WorkerError::message("no daily Bing wallpaper is available yet")
-                })?;
+        match core.config().change_mode {
+            ChangeMode::Daily => {
+                if core.config().daily_provider == Provider::NATIVE {
+                    let creatives = self.desktop_spotlight_creatives(core.config());
+                    self.import_desktop_spotlight_creatives(core, Provider::NATIVE, &creatives);
+                }
+                let wallpaper = core
+                    .daily_wallpaper()
+                    .ok_or_else(|| WorkerError::message("no daily wallpaper is available yet"))?;
                 prepare_wallpaper_sync(core, wallpaper)
             }
-            WallpaperSource::CurrentDesktop => self.prepare_current_desktop_sync(core),
-            WallpaperSource::RandomLibrary | WallpaperSource::RandomFavorites => {
-                let source = core.config().wallpaper_source;
+            ChangeMode::CurrentDesktop => self.prepare_current_desktop_sync(core),
+            ChangeMode::RandomLibrary | ChangeMode::RandomFavorites => {
+                let source = core.config().change_mode;
                 let wallpaper = core.wallpaper_rotation_candidate(source).ok_or_else(|| {
                     WorkerError::message(
                         "no wallpaper is available for the selected auto sync source",
@@ -769,9 +829,12 @@ impl Worker {
     }
 
     fn prepare_current_desktop_sync(&self, core: &mut SpotlitCore) -> WorkerResult<PreparedSync> {
-        let desktop_spotlight_creatives =
-            self.desktop_spotlight_creatives(core.config().bing_quality);
-        self.import_desktop_spotlight_creatives(core, &desktop_spotlight_creatives);
+        let desktop_spotlight_creatives = self.desktop_spotlight_creatives(core.config());
+        self.import_desktop_spotlight_creatives(
+            core,
+            Provider::NATIVE,
+            &desktop_spotlight_creatives,
+        );
         let (_, imported_current) =
             self.import_current_desktop_wallpaper(core, &desktop_spotlight_creatives)?;
         let wallpaper = imported_current
@@ -839,7 +902,7 @@ impl Worker {
         &self,
         core: &mut SpotlitCore,
         settings: &SchedulerSettings,
-        source: WallpaperSource,
+        source: ChangeMode,
     ) -> WorkerResult<AutoSyncOutcome> {
         if !matches!(
             settings.decide(core.latest_wallpaper_rotation_sync_at(source)),
@@ -853,9 +916,7 @@ impl Worker {
             return Ok(AutoSyncOutcome::Idle);
         };
 
-        Ok(AutoSyncOutcome::Sync(prepare_wallpaper_sync(
-            core, candidate,
-        )?))
+        self.prepare_changed_wallpaper_sync(core, candidate)
     }
 
     fn import_current_desktop_wallpaper(
@@ -913,9 +974,10 @@ impl Worker {
         }
     }
 
-    fn import_desktop_spotlight_creatives(
+    pub(crate) fn import_desktop_spotlight_creatives(
         &self,
         core: &mut SpotlitCore,
+        provider: Provider,
         desktop_spotlight_creatives: &[DesktopSpotlightCreative],
     ) -> usize {
         let mut imported = 0;
@@ -928,9 +990,11 @@ impl Worker {
                 continue;
             }
 
-            let wallpaper = match core
-                .discover_wallpaper_file(&creative.landscape_path, Some(&creative.metadata))
-            {
+            let wallpaper = match core.discover_provider_file(
+                &creative.landscape_path,
+                Some(&creative.metadata),
+                provider,
+            ) {
                 Ok(Some(wallpaper)) => wallpaper,
                 Ok(None) => continue,
                 Err(error) => {
@@ -957,17 +1021,13 @@ impl Worker {
                 continue;
             }
             if creative.is_current
-                && let Err(error) = core.set_daily_wallpaper(id)
+                && let Err(error) = core.set_daily_wallpaper(provider, id)
             {
                 tracing::warn!(%error, "failed to save daily wallpaper selection");
             }
             imported += 1;
         }
 
-        #[cfg(target_os = "linux")]
-        if let Err(error) = self.refresh_captions(core) {
-            tracing::warn!(%error, "could not refresh lock screen captions");
-        }
         if imported > 0 {
             tracing::info!(imported, "desktop Spotlight creative batch imported");
         }
@@ -975,21 +1035,14 @@ impl Worker {
         imported
     }
 
-    #[cfg(target_os = "linux")]
-    fn refresh_captions(&self, core: &mut SpotlitCore) -> crate::core::Result<()> {
-        let captions = self.platform.localized_bing_captions(core.config().caption_language)
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "localized Bing captions unavailable; keeping cached or original text");
-                Default::default()
-            });
-        core.refresh_lock_screen_captions(&captions)
-    }
-
-    fn desktop_spotlight_creatives(
-        &self,
-        quality: crate::core::BingQuality,
-    ) -> Vec<DesktopSpotlightCreative> {
-        match self.platform.desktop_spotlight_creatives(quality) {
+    fn desktop_spotlight_creatives(&self, config: &AppConfig) -> Vec<DesktopSpotlightCreative> {
+        if !config.sync_providers.contains(&Provider::NATIVE) {
+            return Vec::new();
+        }
+        match self
+            .platform
+            .desktop_spotlight_creatives(config.image_quality)
+        {
             Ok(creatives) => creatives,
             Err(error) => {
                 tracing::warn!(
@@ -1014,6 +1067,18 @@ impl Worker {
         core.backfill_wallpaper_spotlight_metadata(&wallpaper.id, metadata)
             .map(|updated| updated.unwrap_or(wallpaper))
             .map_err(WorkerError::operation)
+    }
+
+    fn update_sources(&self, update: impl FnOnce(&mut AppConfig)) -> WorkerResult<WorkerEvent> {
+        self.with_core(|core| {
+            let mut config = core.config().clone();
+            update(&mut config);
+            core.update_config(config)?;
+            Ok(WorkerEvent::SettingsUpdated(
+                "Settings saved".into(),
+                self.snapshot(core),
+            ))
+        })
     }
 
     fn update_config(
@@ -1048,6 +1113,13 @@ impl Worker {
                 });
 
         SettingsSnapshot {
+            feeds: self
+                .feeds
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(&source, job)| (source, job.status))
+                .collect(),
             config,
             system_theme,
             lock_screen_integration,
@@ -1060,6 +1132,7 @@ impl Worker {
         let wallpapers = core.list_wallpapers();
 
         Snapshot {
+            feeds: settings.feeds,
             last_applied: core.last_applied().cloned(),
             current_is_daily: daily.is_some(),
             current: daily.or_else(|| wallpapers.first().cloned()),
@@ -1273,13 +1346,13 @@ fn parse_lock_screen_display_mode(value: &str) -> WorkerResult<LockScreenDisplay
     }
 }
 
-fn parse_wallpaper_source(value: &str) -> WorkerResult<WallpaperSource> {
+fn parse_change_mode(value: &str) -> WorkerResult<ChangeMode> {
     match value {
-        "daily_bing" => Ok(WallpaperSource::DailyBing),
-        "current_desktop" | "current" => Ok(WallpaperSource::CurrentDesktop),
-        "random_library" | "library" => Ok(WallpaperSource::RandomLibrary),
-        "random_favorites" | "favorites" => Ok(WallpaperSource::RandomFavorites),
-        other => Err(WorkerError::UnknownWallpaperSource(other.to_string())),
+        "daily" | "daily_bing" => Ok(ChangeMode::Daily),
+        "current_desktop" | "current" => Ok(ChangeMode::CurrentDesktop),
+        "random_library" | "library" => Ok(ChangeMode::RandomLibrary),
+        "random_favorites" | "favorites" => Ok(ChangeMode::RandomFavorites),
+        other => Err(WorkerError::UnknownChangeMode(other.to_string())),
     }
 }
 

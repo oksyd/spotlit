@@ -1,0 +1,164 @@
+import { LineEdit } from "std-widgets.slint";
+import { BodyText, Button, SettingRow, SettingsSection } from "../foundation.slint";
+import { SettingsPage } from "../models.slint";
+import { I18n } from "../i18n.slint";
+import { ChoiceField, SettingsMetrics } from "controls.slint";
+
+// One draft owns the shared address. A source setup never edits the update connection mode.
+export component ProxyEditor inherits VerticalLayout {
+  in property <bool> dark-theme;
+  in property <SettingsPage> page;
+  in property <bool> open;
+  in property <bool> controls-enabled;
+  in property <bool> archive-active;
+  in property <bool> source-proxy-required;
+  in property <string> saved-mode;
+  in property <string> saved-url;
+  private property <string> mode: root.saved-mode;
+  private property <string> url: root.saved-url;
+  private property <string> provider;
+  out property <bool> from-sources;
+  out property <SettingsPage> owner: root.from-sources ? SettingsPage.sources : SettingsPage.updates;
+  out property <bool> dirty: root.mode != root.saved-mode || root.url != root.saved-url;
+  in-out property <bool> confirm-close;
+  private property <bool> submitted;
+  private property <bool> needs-url: root.provider != "" || root.mode == "custom" || root.source-proxy-required;
+  private property <bool> can-save: root.controls-enabled && root.dirty && !root.archive-active
+    && (!root.needs-url || root.url != "");
+  callback save(string, string, string);
+  callback dismissed(bool);
+
+  private property <bool> active: root.open && (root.page == root.owner || (root.page == SettingsPage.updates && root.dirty));
+
+  changed saved-mode => { root.mode = root.saved-mode; }
+  changed saved-url => { root.url = root.saved-url; }
+  changed dirty => {
+    if !root.dirty {
+      if root.submitted { root.resolve-submit(); }
+      else { root.confirm-close = false; }
+    }
+  }
+  changed controls-enabled => { root.resolve-submit(); }
+  changed active => {
+    if !root.active {
+      root.confirm-close = false;
+      if !root.dirty { root.finish(); }
+    }
+  }
+
+  public function edit-source(code: string) {
+    root.provider = code;
+    root.from-sources = true;
+  }
+
+  public function finish() {
+    root.provider = "";
+    root.from-sources = false;
+    root.submitted = false;
+    root.confirm-close = false;
+  }
+
+  // A fast save may apply the settings before the next frame shows the busy state.
+  function resolve-submit() {
+    if !root.controls-enabled || !root.submitted { return; }
+    root.submitted = false;
+    if !root.dirty { root.dismiss(); }
+  }
+
+  function submit() {
+    if root.can-save {
+      root.submitted = true;
+      root.save(root.mode, root.url, root.provider);
+    }
+  }
+
+  function dismiss() {
+    let close = root.confirm-close;
+    root.mode = root.saved-mode;
+    root.url = root.saved-url;
+    root.finish();
+    root.dismissed(close);
+  }
+
+  if root.active: SettingsSection {
+    dark-theme: root.dark-theme;
+    padding-top: root.page == SettingsPage.updates ? 14px : 0px;
+    padding-bottom: root.page == SettingsPage.sources ? 14px : 0px;
+    title: root.provider == "" ? @tr("Network proxy") : @tr("Proxy for {}", I18n.provider-name(root.provider));
+
+    if !root.from-sources: SettingRow {
+      label: @tr("Proxy for updates");
+      dark-theme: root.dark-theme;
+      ChoiceField {
+        accessible-id: "proxy-mode";
+        accessible-label: @tr("Proxy for updates");
+        enabled: root.controls-enabled && !root.archive-active;
+        model: [@tr("Environment"), @tr("Direct"), @tr("HTTP Proxy")];
+        current-index: root.mode == "custom" ? 2 : root.mode == "direct" ? 1 : 0;
+        selected => { root.mode = self.current-index == 2 ? "custom" : self.current-index == 1 ? "direct" : "environment"; }
+      }
+    }
+
+    SettingRow {
+      label: @tr("HTTP Proxy Address");
+      dark-theme: root.dark-theme;
+      address := LineEdit {
+        accessible-id: "proxy-address";
+        accessible-label: @tr("HTTP Proxy Address");
+        text <=> root.url;
+        placeholder-text: "http://127.0.0.1:7890";
+        enabled: root.controls-enabled && !root.archive-active;
+        width: SettingsMetrics.field-width;
+        height: 34px;
+        init => { if root.from-sources { self.focus(); } }
+        accepted => { root.submit(); }
+      }
+    }
+
+    if root.dirty || root.from-sources: VerticalLayout {
+      spacing: 8px;
+      if root.confirm-close || !root.from-sources: BodyText {
+        accessible-id: "proxy-unsaved";
+        accessible-role: text;
+        text: root.confirm-close ? @tr("Save proxy changes before closing settings?")
+          : root.needs-url && root.url == "" ? @tr("Enter a proxy address to save your changes.")
+          : @tr("Unsaved proxy changes. Save before checking or downloading updates.");
+        height: self.preferred-height;
+        wrap: word-wrap;
+        horizontal-alignment: right;
+        font-weight: root.confirm-close ? 600 : 400;
+        dark-theme: root.dark-theme;
+      }
+      HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        if root.confirm-close: Button {
+          accessible-id: "proxy-cancel";
+          text: @tr("Cancel");
+          width: 100px;
+          enabled: root.controls-enabled;
+          dark-theme: root.dark-theme;
+          clicked => { root.confirm-close = false; address.focus(); }
+        }
+        Button {
+          accessible-id: "proxy-discard";
+          text: root.from-sources && !root.confirm-close ? @tr("Cancel") : @tr("Discard");
+          width: 110px;
+          enabled: root.controls-enabled;
+          dark-theme: root.dark-theme;
+          clicked => { root.dismiss(); }
+        }
+        Button {
+          accessible-id: "proxy-save";
+          text: root.confirm-close ? @tr("Save and close") : root.provider != "" ? @tr("Save and enable") : @tr("Save");
+          assistive-label: root.confirm-close || root.provider != "" ? self.text : @tr("Save Proxy");
+          width: root.confirm-close || root.provider != "" ? 180px : 110px;
+          enabled: root.can-save;
+          primary: true;
+          dark-theme: root.dark-theme;
+          clicked => { root.submit(); }
+        }
+      }
+    }
+  }
+}

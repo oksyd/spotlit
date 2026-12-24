@@ -22,11 +22,17 @@ msgstr "Bildverlauf konnte nicht gelöscht werden"
 msgid "Press Escape to cancel history cleanup."
 msgstr "Esc drücken, um die Bereinigung abzubrechen."
 
+msgid "Sources & Downloads"
+msgstr "Quellen & Downloads"
+
+msgid "All sources"
+msgstr "Alle Quellen"
+
 msgid "Library & Storage"
 msgstr "Bibliothek & Speicher"
 
-msgid "Software Updates"
-msgstr "Software-Updates"
+msgid "Updates & Network"
+msgstr "Updates & Netzwerk"
 
 msgid "Startup and background"
 msgstr "Start und Hintergrund"
@@ -43,8 +49,8 @@ msgstr "Ordner öffnen"
 msgid "Cleanup"
 msgstr "Bereinigung"
 
-msgid "Wallpaper source"
-msgstr "Bildquelle"
+msgid "Wallpaper sources"
+msgstr "Bildquellen"
 
 msgid "Automatically change lock screen wallpaper"
 msgstr "Sperrbild automatisch wechseln"
@@ -55,8 +61,8 @@ msgstr "Beim Einschalten wird das Sperrbild sofort gewechselt."
 msgid "DOWNLOADS"
 msgstr "DOWNLOADS"
 
-msgid "Bing download quality"
-msgstr "Bing-Downloadqualität"
+msgid "Change mode"
+msgstr "Wechselmodus"
 
 msgid "Keep screen on while locked"
 msgstr "Bildschirm anlassen"
@@ -91,8 +97,11 @@ msgstr "Bing-Qualität"
 msgid "Match display"
 msgstr "An Bildschirm anpassen"
 
-msgid "Daily Bing"
-msgstr "Tägliches Bing"
+msgid "UHD 4K or higher"
+msgstr "UHD 4K oder höher"
+
+msgid "Daily selection"
+msgstr "Bild des Tages"
 
 msgid "Follow desktop"
 msgstr "Desktop folgen"
@@ -235,11 +244,11 @@ msgstr "Importanfrage fehlgeschlagen"
 msgid "Library"
 msgstr "Bibliothek"
 
-msgid "Library refreshed"
-msgstr "Bibliothek aktualisiert"
+msgid "Local library refreshed"
+msgstr "Lokale Bibliothek aktualisiert"
 
-msgid "Library up to date"
-msgstr "Bibliothek ist aktuell"
+msgid "Local library unchanged"
+msgstr "Lokale Bibliothek unverändert"
 
 msgid "Language setting saved"
 msgstr "Spracheinstellung gespeichert"
@@ -273,9 +282,6 @@ msgstr "Versionsseite konnte nicht geöffnet werden"
 
 msgid "Open web page request failed"
 msgstr "Webseite konnte nicht geöffnet werden"
-
-msgid "Opened current image"
-msgstr "Aktuelles Bild geöffnet"
 
 msgid "Opened data folder"
 msgstr "Datenordner geöffnet"
@@ -429,8 +435,8 @@ msgstr "Aktuell (v{})"
 
 msgid "{n} wallpaper"
 msgid_plural "{n} wallpapers"
-msgstr[0] "{n} Hintergrundbild"
-msgstr[1] "{n} Hintergrundbilder"
+msgstr[0] "{n} Bild"
+msgstr[1] "{n} Bilder"
 
 msgid "{n} favorite"
 msgid_plural "{n} favorites"
@@ -473,14 +479,32 @@ msgstr "Spotlit"
 msgid "Not checked"
 msgstr "Nicht geprüft"
 
+msgid "Previous wallpaper"
+msgstr "Vorheriges Bild"
+
+msgid "Next wallpaper"
+msgstr "Nächstes Bild"
+
+msgid "Zoom in"
+msgstr "Vergrößern"
+
+msgid "Zoom out"
+msgstr "Verkleinern"
+
+msgid "Fit to window"
+msgstr "An Fenster anpassen"
+
+msgid "Enlarge preview"
+msgstr "Vorschau vergrößern"
+
 msgid "Loading preview"
 msgstr "Vorschau wird geladen"
 
 msgid "Could not load preview."
 msgstr "Vorschau konnte nicht geladen werden."
 
-msgid "Only the thumbnail is available."
-msgstr "Nur das Miniaturbild ist verfügbar."
+msgid "Higher resolution unavailable."
+msgstr "Höhere Auflösung nicht verfügbar."
 
 msgid "Retry"
 msgstr "Wiederholen"
@@ -527,23 +551,14 @@ msgstr "Bilddetails"
 msgid "FILE"
 msgstr "DATEI"
 
-msgid "Open Wallpaper Info"
-msgstr "Bildinformationen öffnen"
+msgid "Open Source Page"
+msgstr "Quellseite öffnen"
 
-msgid "Web"
-msgstr "Web"
-
-msgid "Reveal Wallpaper File"
-msgstr "Bilddatei anzeigen"
-
-msgid "Reveal"
-msgstr "Anzeigen"
+msgid "Show in Folder"
+msgstr "Im Ordner anzeigen"
 
 msgid "Export Wallpaper"
 msgstr "Bild exportieren"
-
-msgid "Export"
-msgstr "Exportieren"
 
 msgid "Removing"
 msgstr "Entfernen"
@@ -554,8 +569,8 @@ msgstr "Entfernen"
 msgid "Removing Wallpaper"
 msgstr "Bild wird entfernt"
 
-msgid "Remove Wallpaper"
-msgstr "Bild entfernen"
+msgid "Remove from Library…"
+msgstr "Aus Bibliothek entfernen…"
 
 msgid "Remove this wallpaper?"
 msgstr "Dieses Bild entfernen?"
@@ -572,9 +587,6 @@ msgstr "Aktuelles Bild anzeigen"
 
 msgid "Hide Wallpaper Details"
 msgstr "Bilddetails ausblenden"
-
-msgid "Hide"
-msgstr "Ausblenden"
 
 msgid "Details"
 msgstr "Details"
@@ -642,11 +654,11 @@ msgstr "Ausgewählte Einstellungsseite"
 msgid "Available settings page"
 msgstr "Verfügbare Einstellungsseite"
 
-msgid "Remove Favorite"
-msgstr "Favorit entfernen"
+msgid "Remove from Favorites"
+msgstr "Aus Favoriten entfernen"
 
-msgid "Add Favorite"
-msgstr "Favorit hinzufügen"
+msgid "Add to Favorites"
+msgstr "Zu Favoriten hinzufügen"
 
 msgid "Favorite"
 msgstr "Favorit"
@@ -666,8 +678,11 @@ msgstr "Bibliotheksfilter"
 msgid "All"
 msgstr "Alle"
 
-msgid "Toggle favorite for this wallpaper"
-msgstr "Favoritenstatus dieses Bildes ändern"
+msgid "Switch to grid view"
+msgstr "Zur Rasteransicht wechseln"
+
+msgid "Switch to list view"
+msgstr "Zur Listenansicht wechseln"
 
 msgid "Wallpaper Library"
 msgstr "Hintergrundbibliothek"
@@ -813,8 +828,8 @@ msgstr "Speicherlimit"
 msgid "Saved Wallpaper Limit"
 msgstr "Limit gespeicherter Bilder"
 
-msgid "Folders"
-msgstr "Ordner"
+msgid "Daily source"
+msgstr "Quelle des Tages"
 
 msgid "Data Folder"
 msgstr "Datenordner"
@@ -960,11 +975,14 @@ msgstr "HTTP-Proxy-Adresse"
 msgid "Save"
 msgstr "Speichern"
 
-msgid "Save Update Proxy"
-msgstr "Update-Proxy speichern"
+msgid "Save Proxy"
+msgstr "Proxy speichern"
 
-msgid "Update proxy saved"
-msgstr "Update-Proxy gespeichert"
+msgid "Proxy"
+msgstr "Proxy"
+
+msgid "Network proxy saved"
+msgstr "Netzwerkproxy gespeichert"
 
 msgid "Invalid HTTP proxy address"
 msgstr "Ungültige HTTP-Proxy-Adresse"
@@ -984,8 +1002,8 @@ msgstr "Zeitraum"
 msgid "{} days"
 msgstr "{} Tage"
 
-msgid "US edition"
-msgstr "US-Ausgabe"
+msgid "Bing (US)"
+msgstr "Bing (USA)"
 
 msgid "Download ({})"
 msgstr "Herunterladen ({})"
@@ -998,6 +1016,9 @@ msgstr "Anhalten"
 
 msgid "Checking archive"
 msgstr "Archiv wird geprüft"
+
+msgid "Stop checking"
+msgstr "Suche stoppen"
 
 msgid "Stop download"
 msgstr "Download stoppen"
@@ -1023,8 +1044,8 @@ msgstr "Gestoppt. Hinzugefügt: {}. Fehlgeschlagen: {}."
 msgid "Added: {}. Failed: {}."
 msgstr "Hinzugefügt: {}. Fehlgeschlagen: {}."
 
-msgid "Dates unavailable in the index: {}"
-msgstr "Tage ohne Archiveintrag: {}"
+msgid "Unavailable or unsuitable: {}"
+msgstr "Nicht verfügbar oder ungeeignet: {}"
 
 msgid "Skipped due to the library limit: {}"
 msgstr "Wegen Bibliothekslimit übersprungen: {}"
@@ -1039,6 +1060,12 @@ msgstr "Suchen"
 
 msgid "Close search"
 msgstr "Suche schließen"
+
+msgid "No matches in the last {} days"
+msgstr "Keine Treffer in den letzten {} Tagen"
+
+msgid "Clear search"
+msgstr "Suche löschen"
 
 msgid "No matching wallpapers"
 msgstr "Keine passenden Bilder"
@@ -1095,12 +1122,6 @@ msgstr "Spotlit kann den GNOME-Erweiterungsdienst nicht erreichen. Prüfen Sie I
 msgid "A separate lock screen wallpaper requires the Spotlit GNOME extension."
 msgstr "Für ein eigenes Sperrbild ist die GNOME-Erweiterung von Spotlit erforderlich."
 
-msgid "Details and more actions"
-msgstr "Details und weitere Aktionen"
-
-msgid "More"
-msgstr "Mehr"
-
 msgid "Library changed. Review cleanup again."
 msgstr "Bibliothek geändert. Bereinigung erneut prüfen."
 
@@ -1137,6 +1158,12 @@ msgstr "Version und Updates"
 msgid "Network proxy"
 msgstr "Netzwerkproxy"
 
+msgid "Proxy for {}"
+msgstr "Proxy für {}"
+
+msgid "Save and enable"
+msgstr "Speichern und aktivieren"
+
 msgid "Save proxy changes before closing settings?"
 msgstr "Proxy-Einstellungen vor dem Schließen speichern?"
 
@@ -1158,8 +1185,8 @@ msgstr "GNOME-Erweiterung"
 msgid "Status"
 msgstr "Status"
 
-msgid "Source and rotation"
-msgstr "Bildquelle und Wechsel"
+msgid "Automatic changes"
+msgstr "Automatischer Wechsel"
 
 msgid "Lock screen appearance"
 msgstr "Darstellung des Sperrbilds"
@@ -1173,11 +1200,47 @@ msgstr "Allgemein"
 msgid "Wallpaper & Lock Screen"
 msgstr "Bild & Sperrbildschirm"
 
-msgid "Bing wallpapers"
-msgstr "Bing-Hintergrundbilder"
+msgid "Downloads"
+msgstr "Downloads"
 
 msgid "Download quality"
 msgstr "Downloadqualität"
 
-msgid "Archive"
-msgstr "Bildarchiv"
+msgid "Sync locally"
+msgstr "Lokal speichern"
+
+msgid "Rotate"
+msgstr "Im Wechsel"
+
+msgid "Sync failed"
+msgstr "Sync-Fehler"
+
+msgid "Timed out"
+msgstr "Zeitlimit"
+
+msgid "Syncing"
+msgstr "Lädt"
+
+msgid "NASA Earth Observatory"
+msgstr "NASA-Erdbeobachtung"
+
+msgid "NASA Astronomy Picture of the Day"
+msgstr "NASA-Astronomiebild des Tages"
+
+msgid "Local images"
+msgstr "Lokale Bilder"
+
+msgid "No online sources"
+msgstr "Keine Online-Quellen"
+
+msgid "Paused: select an enabled daily source."
+msgstr "Pausiert: Eine aktive Tagesquelle auswählen."
+
+msgid "Paused: no sources selected for rotation."
+msgstr "Pausiert: Keine Quellen für den Wechsel ausgewählt."
+
+msgid "No daily wallpaper is available yet."
+msgstr "Noch kein Tagesbild verfügbar."
+
+msgid "No matching wallpapers for rotation."
+msgstr "Keine passenden Bilder für den Wechsel."

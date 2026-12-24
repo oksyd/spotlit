@@ -1,107 +1,94 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageReader, RgbaImage, imageops::FilterType};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use image::{DynamicImage, ImageReader, imageops::FilterType};
+use slint::{Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
-const MAX_PREVIEW_WIDTH: u32 = 1280;
-const MAX_PREVIEW_HEIGHT: u32 = 720;
+const MAX_PREVIEW_WIDTH: u32 = 3840;
+const MAX_PREVIEW_HEIGHT: u32 = 2160;
 const MAX_THUMBNAIL_WIDTH: u32 = 176;
 const MAX_THUMBNAIL_HEIGHT: u32 = 104;
 
 #[derive(Clone)]
-pub(crate) struct DecodedPreviewImage {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+pub(crate) enum DecodedPreviewImage {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
 }
 
 impl DecodedPreviewImage {
-    pub(crate) fn into_slint_image(self) -> Image {
-        let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(self.width, self.height);
-        buffer.make_mut_bytes().copy_from_slice(&self.rgba);
-        Image::from_rgba8(buffer)
+    fn from_image(image: DynamicImage) -> Self {
+        let (width, height) = (image.width(), image.height());
+        // JPEGs can go straight to Slint without expanding every pixel to RGBA.
+        match image {
+            DynamicImage::ImageRgb8(rgb) => Self::Rgb(SharedPixelBuffer::clone_from_slice(
+                rgb.as_raw(),
+                width,
+                height,
+            )),
+            other => Self::Rgba(SharedPixelBuffer::clone_from_slice(
+                other.into_rgba8().as_raw(),
+                width,
+                height,
+            )),
+        }
     }
 
-    pub(crate) fn thumbnail_copy(&self) -> Option<Self> {
-        resize_rgba_image(
-            self.width,
-            self.height,
-            self.rgba.clone(),
-            MAX_THUMBNAIL_WIDTH,
-            MAX_THUMBNAIL_HEIGHT,
-            FilterType::Triangle,
-        )
+    pub(crate) fn into_slint_image(self) -> Image {
+        match self {
+            Self::Rgb(buffer) => Image::from_rgb8(buffer),
+            Self::Rgba(buffer) => Image::from_rgba8(buffer),
+        }
     }
+}
+
+pub(crate) struct DecodedThumbnail {
+    pub thumbnail: DecodedPreviewImage,
+    pub preview: DecodedPreviewImage,
 }
 
 pub(crate) fn decode_display_image(path: &Path) -> Option<DecodedPreviewImage> {
-    decode_image(
-        path,
+    let image = decode_image(path)?;
+    Some(DecodedPreviewImage::from_image(fit(
+        image,
         MAX_PREVIEW_WIDTH,
         MAX_PREVIEW_HEIGHT,
-        FilterType::Triangle,
-    )
+    )))
 }
 
-pub(crate) fn decode_thumbnail_image(path: &Path) -> Option<DecodedPreviewImage> {
-    decode_image(
-        path,
-        MAX_THUMBNAIL_WIDTH,
-        MAX_THUMBNAIL_HEIGHT,
-        FilterType::Triangle,
-    )
+pub(crate) fn decode_thumbnail_image(path: &Path) -> Option<DecodedThumbnail> {
+    // The on-disk thumbnail is itself a preview. Keep it before reducing it for the list.
+    let image = fit(
+        decode_image(path)?,
+        crate::core::THUMBNAIL_MAX_WIDTH,
+        crate::core::THUMBNAIL_MAX_HEIGHT,
+    );
+    let small = (image.width() > MAX_THUMBNAIL_WIDTH || image.height() > MAX_THUMBNAIL_HEIGHT)
+        .then(|| {
+            DecodedPreviewImage::from_image(image.resize(
+                MAX_THUMBNAIL_WIDTH,
+                MAX_THUMBNAIL_HEIGHT,
+                FilterType::Triangle,
+            ))
+        });
+    let preview = DecodedPreviewImage::from_image(image);
+    Some(DecodedThumbnail {
+        thumbnail: small.unwrap_or_else(|| preview.clone()),
+        preview,
+    })
 }
 
-fn decode_image(
-    path: &Path,
-    max_width: u32,
-    max_height: u32,
-    filter: FilterType,
-) -> Option<DecodedPreviewImage> {
-    let image = ImageReader::open(path)
+fn fit(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    if image.width() > width || image.height() > height {
+        image.resize(width, height, FilterType::Triangle)
+    } else {
+        image
+    }
+}
+
+fn decode_image(path: &Path) -> Option<DynamicImage> {
+    ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?
         .decode()
-        .ok()?;
-    let rgba = resize_dynamic_image(image, max_width, max_height, filter).into_rgba8();
-    let (width, height) = rgba.dimensions();
-
-    Some(DecodedPreviewImage {
-        width,
-        height,
-        rgba: rgba.into_raw(),
-    })
-}
-
-fn resize_rgba_image(
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-    max_width: u32,
-    max_height: u32,
-    filter: FilterType,
-) -> Option<DecodedPreviewImage> {
-    let image = DynamicImage::ImageRgba8(RgbaImage::from_raw(width, height, rgba)?);
-    let rgba = resize_dynamic_image(image, max_width, max_height, filter).into_rgba8();
-    let (width, height) = rgba.dimensions();
-
-    Some(DecodedPreviewImage {
-        width,
-        height,
-        rgba: rgba.into_raw(),
-    })
-}
-
-fn resize_dynamic_image(
-    image: DynamicImage,
-    max_width: u32,
-    max_height: u32,
-    filter: FilterType,
-) -> DynamicImage {
-    if image.width() > max_width || image.height() > max_height {
-        image.resize(max_width, max_height, filter)
-    } else {
-        image
-    }
+        .ok()
 }

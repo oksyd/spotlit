@@ -7,6 +7,8 @@ use std::{
 use slint::Image;
 
 const DISPLAY_PREVIEW_CACHE_LIMIT: usize = 2;
+// A screen of previews must not evict the last two full-size photos.
+const QUICK_PREVIEW_CACHE_LIMIT: usize = 16;
 const THUMBNAIL_PIXEL_BUDGET: usize = 32 * 1024 * 1024;
 
 impl crate::LibraryViewport {
@@ -29,16 +31,28 @@ impl crate::LibraryViewport {
 thread_local! {
     static DISPLAY_PREVIEWS: RefCell<ImageCache> =
         RefCell::new(ImageCache::new(DISPLAY_PREVIEW_CACHE_LIMIT));
+    static QUICK_PREVIEWS: RefCell<ImageCache> =
+        RefCell::new(ImageCache::new(QUICK_PREVIEW_CACHE_LIMIT));
     static LIST_THUMBNAILS: RefCell<ThumbnailCache> =
         RefCell::new(ThumbnailCache::new(THUMBNAIL_PIXEL_BUDGET));
 }
 
 pub(crate) fn remember_display_preview(id: &str, preview_path: &str, image: &Image) {
-    DISPLAY_PREVIEWS.with_borrow_mut(|cache| cache.remember(id, preview_path, image));
+    let size = image.size();
+    let cache = if size.width <= crate::core::THUMBNAIL_MAX_WIDTH
+        && size.height <= crate::core::THUMBNAIL_MAX_HEIGHT
+    {
+        &QUICK_PREVIEWS
+    } else {
+        &DISPLAY_PREVIEWS
+    };
+    cache.with_borrow_mut(|cache| cache.remember(id, preview_path, image));
 }
 
 pub(crate) fn display_preview(id: &str, preview_path: &str) -> Option<Image> {
-    DISPLAY_PREVIEWS.with_borrow_mut(|cache| cache.get(id, preview_path))
+    DISPLAY_PREVIEWS
+        .with_borrow_mut(|cache| cache.get(id, preview_path))
+        .or_else(|| QUICK_PREVIEWS.with_borrow_mut(|cache| cache.get(id, preview_path)))
 }
 
 pub(crate) fn pin_visible_thumbnails(paths: HashSet<String>) {
@@ -59,6 +73,7 @@ pub(crate) fn peek_list_thumbnail(path: &str) -> Option<Image> {
 
 pub(crate) fn release_decoded_images() {
     DISPLAY_PREVIEWS.with_borrow_mut(ImageCache::clear);
+    QUICK_PREVIEWS.with_borrow_mut(ImageCache::clear);
     LIST_THUMBNAILS.with_borrow_mut(|cache| *cache = ThumbnailCache::new(THUMBNAIL_PIXEL_BUDGET));
 }
 
@@ -260,6 +275,23 @@ mod tests {
         cache.clear();
 
         assert!(cache.get("first", "first.jpg").is_none());
+    }
+
+    #[test]
+    fn warming_more_than_a_screen_of_previews_does_not_evict_originals() {
+        let full = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(1920, 1080));
+        super::remember_display_preview("a", "a.jpg", &full);
+        super::remember_display_preview("b", "b.jpg", &full);
+        for row in 0..=super::QUICK_PREVIEW_CACHE_LIMIT {
+            super::remember_display_preview(&row.to_string(), "small.jpg", &test_image());
+        }
+        assert!(super::display_preview("0", "small.jpg").is_none());
+        assert!(super::display_preview("1", "small.jpg").is_some());
+        assert!(super::display_preview("a", "a.jpg").is_some());
+        assert!(super::display_preview("b", "b.jpg").is_some());
+        release_decoded_images();
+        assert!(super::display_preview("a", "a.jpg").is_none());
+        assert!(super::display_preview("1", "small.jpg").is_none());
     }
 
     #[test]

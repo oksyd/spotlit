@@ -1,0 +1,241 @@
+import { ScrollView } from "std-widgets.slint";
+import { BodyText, Button, Heading, LibraryHeaderButton, RemovalConfirmation, Rule, SidePanel } from "foundation.slint";
+import { I18n } from "i18n.slint";
+import { GalleryPosition, WallpaperItem } from "models.slint";
+import { SpotlitTheme } from "theme.slint";
+import { WallpaperAction } from "wallpaper-menu.slint";
+
+component DetailText inherits BodyText {
+  accessible-role: text;
+  font-size: 13px;
+  wrap: word-wrap;
+  overflow: clip;
+  height: self.preferred-height;
+}
+
+export component WallpaperDetails inherits SidePanel {
+  in property <WallpaperItem> item;
+  in property <GalleryPosition> position;
+  in property <bool> can-manage;
+  in property <string> pending-action;
+  callback closed();
+  callback navigate(int);
+  callback action-requested(WallpaperAction);
+
+  accessible-role: groupbox;
+  accessible-id: "wallpaper-details";
+  accessible-label: @tr("Wallpaper Details");
+  private property <string> photo-id: root.item.id;
+  changed photo-id => { scroll.content-y = 0px; }
+
+  public function scroll-key(key: string) -> bool {
+    let bottom = min(0px, scroll.visible-height - scroll.content-height);
+    let page = max(32px, scroll.visible-height - 32px);
+    if key == Key.Home { scroll.content-y = 0px; }
+    else if key == Key.End { scroll.content-y = bottom; }
+    else if key == Key.PageUp || key == Key.UpArrow {
+      scroll.content-y = min(0px, scroll.content-y + (key == Key.PageUp ? page : 32px));
+    } else if key == Key.PageDown || key == Key.DownArrow {
+      scroll.content-y = max(bottom, scroll.content-y - (key == Key.PageDown ? page : 32px));
+    } else { return false; }
+    return true;
+  }
+
+  VerticalLayout {
+    padding: 12px;
+    spacing: 10px;
+    HorizontalLayout {
+      height: 34px;
+      spacing: 4px;
+      Heading {
+        text: @tr("Details");
+        dark-theme: root.dark-theme;
+        horizontal-stretch: 1;
+      }
+      if root.position.previous || root.position.next: LibraryHeaderButton {
+        accessible-id: "details-previous";
+        label: @tr("Previous wallpaper");
+        icon: @image-url("../../resources/icons/chevron-left.svg");
+        enabled: root.position.previous;
+        dark-theme: root.dark-theme;
+        clicked => { root.navigate(-1); }
+      }
+      if root.position.label != "": BodyText {
+        accessible-role: text;
+        accessible-id: "details-position";
+        text: root.position.label;
+        width: max(44px, self.preferred-width);
+        horizontal-alignment: center;
+        dark-theme: root.dark-theme;
+      }
+      if root.position.previous || root.position.next: LibraryHeaderButton {
+        accessible-id: "details-next";
+        label: @tr("Next wallpaper");
+        icon: @image-url("../../resources/icons/chevron-right.svg");
+        enabled: root.position.next;
+        dark-theme: root.dark-theme;
+        clicked => { root.navigate(1); }
+      }
+      LibraryHeaderButton {
+        accessible-id: "details-close";
+        label: @tr("Hide Wallpaper Details");
+        icon: @image-url("../../resources/icons/close.svg");
+        dark-theme: root.dark-theme;
+        clicked => { root.closed(); }
+      }
+    }
+
+    Rule { dark-theme: root.dark-theme; }
+    scroll := ScrollView {
+      vertical-stretch: 1;
+      content-width: self.width;
+      content-height: metadata.height;
+      metadata := VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 14px;
+        height: self.preferred-height;
+        spacing: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        DetailText {
+          accessible-id: "details-title";
+          text: root.item.title;
+          font-weight: 700;
+          font-size: 17px;
+          color: SpotlitTheme.text_primary(root.dark-theme);
+        }
+        if root.item.caption != "": DetailText {
+          accessible-id: "details-caption";
+          text: root.item.caption;
+          font-size: 14px;
+          dark-theme: root.dark-theme;
+        }
+        if root.item.credit != "": DetailText {
+          accessible-id: "details-credit";
+          text: root.item.credit;
+          dark-theme: root.dark-theme;
+        }
+        if root.item.description != "": DetailText {
+          accessible-id: "details-description";
+          text: root.item.description;
+          font-size: 14px;
+          dark-theme: root.dark-theme;
+        }
+        if root.item.caption != "" || root.item.credit != "" || root.item.description != "": Rule {
+          dark-theme: root.dark-theme;
+        }
+        HorizontalLayout {
+          spacing: 6px;
+          DetailText {
+            accessible-id: "details-provider";
+            text: I18n.provider-name(root.item.provider);
+            font-weight: 600;
+            color: SpotlitTheme.text_primary(root.dark-theme);
+            horizontal-stretch: 1;
+          }
+          if root.item.info-url != "": LibraryHeaderButton {
+            accessible-id: "details-source";
+            icon: @image-url("../../resources/icons/external-link.svg");
+            label: @tr("Open Source Page");
+            enabled: root.can-manage;
+            busy: root.pending-action == "web";
+            dark-theme: root.dark-theme;
+            clicked => { root.action-requested(WallpaperAction.info); }
+          }
+        }
+        if root.item.details != "": DetailText {
+          text: root.item.details;
+          dark-theme: root.dark-theme;
+        }
+        if root.item.image-path != "": DetailText {
+          accessible-id: "details-path";
+          text: root.item.image-path;
+          wrap: char-wrap;
+          dark-theme: root.dark-theme;
+        }
+      }
+    }
+
+    Rule { dark-theme: root.dark-theme; }
+    HorizontalLayout {
+      height: 36px;
+      spacing: 6px;
+      LibraryHeaderButton {
+        accessible-id: "preview-reveal";
+        icon: @image-url("../../resources/icons/reveal.svg");
+        label: @tr("Show in Folder");
+        enabled: root.can-manage;
+        busy: root.pending-action == "reveal";
+        dark-theme: root.dark-theme;
+        size: 36px;
+        clicked => { root.action-requested(WallpaperAction.reveal); }
+      }
+      LibraryHeaderButton {
+        accessible-id: "preview-export";
+        icon: @image-url("../../resources/icons/export.svg");
+        label: @tr("Export Wallpaper");
+        enabled: root.can-manage;
+        busy: root.pending-action == "export";
+        dark-theme: root.dark-theme;
+        size: 36px;
+        clicked => { root.action-requested(WallpaperAction.export-file); }
+      }
+      Rectangle { horizontal-stretch: 1; }
+      Button {
+        accessible-id: "preview-remove";
+        text: @tr("Remove");
+        assistive-label: @tr("Remove from Library…");
+        enabled: root.can-manage;
+        dark-theme: root.dark-theme;
+        width: 112px;
+        height: 36px;
+        clicked => { root.action-requested(WallpaperAction.remove); }
+      }
+    }
+  }
+}
+
+export component WallpaperRemoval inherits Rectangle {
+  in property <WallpaperItem> item;
+  in property <bool> dark-theme;
+  in property <bool> can-remove;
+  callback cancelled();
+  callback confirmed();
+
+  background: SpotlitTheme.modal_backdrop(root.dark-theme);
+  TouchArea { clicked => { root.cancelled(); } }
+  FocusScope {
+    width: min(428px, root.width - 32px);
+    height: 124px;
+    focus-on-tab-navigation: false;
+    capture-key-pressed(event) => {
+      if event.text == Key.Tab || event.text == Key.Backtab {
+        confirmation.cycle-focus();
+        return accept;
+      }
+      return reject;
+    }
+    Rectangle {
+      background: SpotlitTheme.surface(root.dark-theme);
+      border-radius: 8px;
+    }
+    TouchArea {}
+    confirmation := RemovalConfirmation {
+      x: 18px;
+      y: 18px;
+      width: parent.width - 36px;
+      height: 88px;
+      id-prefix: "preview-remove";
+      question: root.item.favorite ? @tr("Remove this wallpaper and its favorite copy?") : @tr("Remove this wallpaper?");
+      subject: root.item.title;
+      confirm-label: @tr("Remove");
+      cancel-width: 112px;
+      confirm-width: self.cancel-width;
+      enabled: root.can-remove;
+      dark-theme: root.dark-theme;
+      cancelled => { root.cancelled(); }
+      confirmed => { root.confirmed(); }
+    }
+  }
+}

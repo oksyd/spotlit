@@ -1,21 +1,19 @@
-import { ProgressIndicator } from "std-widgets.slint";
 import { Button, FolderActionButton, RemovalConfirmation, SettingRow, SettingsHint, SettingsSection } from "../foundation.slint";
-import { ArchiveStatus, HistoryLimitChange } from "../models.slint";
+import { HistoryLimitChange } from "../models.slint";
 import { I18n } from "../i18n.slint";
-import { ChoiceField, ChoiceSegments, SettingsPageLayout } from "controls.slint";
+import { ChoiceSegments, SettingsPageLayout } from "controls.slint";
 
 export component StoragePage inherits SettingsPageLayout {
   in-out property <bool> pending-clean-cache: false;
   in property <bool> clean-cache-pending: false;
   in property <bool> external-action-pending: false;
   in property <string> external-action-key: "";
-  in property <int> bing-history-days: 7;
-  in property <ArchiveStatus> archive-status;
   in property <bool> archive-active;
-  in property <string> bing-quality: "auto";
   in property <int> history-limit: 250;
   in property <bool> folder-actions-enabled: true;
   in property <int> cleanup-count;
+  in property <int> library-count;
+  in property <int> favorite-count;
   in property <bool> daily;
   private property <string> cleanup-hint: root.daily ? @tr("Keeps the daily wallpaper and favorites.")
     : @tr("Keeps the latest wallpaper and favorites.");
@@ -23,95 +21,16 @@ export component StoragePage inherits SettingsPageLayout {
   private property <length> cache-action-width: 194px;
   callback clear-cache-confirmation-requested();
   callback clean-cache-requested();
-  callback bing-history-days-selected(int);
-  callback archive-requested(bool);
-  callback archive-cancelled();
-  callback bing-quality-selected(string);
   in-out property <HistoryLimitChange> history-change;
   callback history-limit-selected(int, int);
   callback open-data-folder-requested();
   callback open-favorites-folder-requested();
   callback open-logs-folder-requested();
 
-  archive := SettingsSection {
-    width: root.page-width;
-    title: @tr("Bing wallpapers");
-    context: @tr("US edition");
-    dark-theme: root.dark-theme;
-    private property <string> phase: root.archive-status.phase;
-
-    SettingRow {
-      label: @tr("Download quality");
-      dark-theme: root.dark-theme;
-
-      ChoiceField {
-        accessible-id: "bing-quality";
-        accessible-label: @tr("Bing download quality");
-        enabled: root.controls-enabled && !root.archive-active;
-        model: [@tr("Match display"), "1080p", "UHD 4K"];
-        current-index: root.bing-quality == "uhd" ? 2 : root.bing-quality == "full_hd" ? 1 : 0;
-        selected => {
-          root.clear-cache-confirmation-requested();
-          root.bing-quality-selected(self.current-index == 2 ? "uhd" : self.current-index == 1 ? "full_hd" : "auto");
-        }
-      }
-    }
-    SettingRow {
-      label: @tr("Look back");
-      dark-theme: root.dark-theme;
-      ChoiceField {
-        accessible-label: @tr("Look back");
-        model: [@tr("{} days", 7), @tr("{} days", 30), @tr("{} days", 100)];
-        current-index: root.bing-history-days == 100 ? 2 : root.bing-history-days == 30 ? 1 : 0;
-        enabled: root.controls-enabled && !root.archive-active;
-        selected => { root.clear-cache-confirmation-requested(); root.bing-history-days-selected(self.current-index == 2 ? 100 : self.current-index == 1 ? 30 : 7); }
-      }
-    }
-    SettingRow {
-      label: @tr("Archive");
-      dark-theme: root.dark-theme;
-      Button {
-        width: root.cache-action-width;
-        dark-theme: root.dark-theme;
-        enabled: root.controls-enabled && archive.phase != "checking" && archive.phase != "stopping";
-        accessible-id: "archive-action";
-        text: archive.phase == "ready" ? @tr("Download ({})", root.archive-status.total)
-          : archive.phase == "checking" ? @tr("Checking archive")
-          : archive.phase == "running" || archive.phase == "stopping" ? @tr("Stop download")
-          : @tr("Find missing wallpapers");
-        assistive-label: self.text;
-        clicked => {
-          root.clear-cache-confirmation-requested();
-          if archive.phase == "running" { root.archive-cancelled(); }
-          else { root.archive-requested(archive.phase == "ready"); }
-        }
-      }
-    }
-    if root.archive-active: ProgressIndicator {
-      height: 4px;
-      indeterminate: archive.phase == "checking";
-      progress: root.archive-status.processed / max(1, root.archive-status.total);
-      accessible-label: @tr("Download progress");
-    }
-    if archive.phase == "running" || archive.phase == "stopping" || I18n.archive-result(root.archive-status) != "": SettingsHint {
-      dark-theme: root.dark-theme;
-      text: archive.phase == "running" || archive.phase == "stopping"
-        ? @tr("Processed {} of {}", root.archive-status.processed, root.archive-status.total)
-        : I18n.archive-result(root.archive-status);
-    }
-    if root.archive-status.unavailable > 0: SettingsHint {
-      dark-theme: root.dark-theme;
-      text: @tr("Dates unavailable in the index: {}", root.archive-status.unavailable);
-    }
-    if root.archive-status.limited > 0: SettingsHint {
-      dark-theme: root.dark-theme;
-      text: @tr("Skipped due to the library limit: {}", root.archive-status.limited);
-    }
-  }
-
   SettingsSection {
     width: root.page-width;
     title: @tr("Wallpaper history");
+    context: I18n.wallpaper-count(root.library-count) + " · " + I18n.favorite-count(root.favorite-count);
     dark-theme: root.dark-theme;
 
     SettingRow {
@@ -184,13 +103,13 @@ export component StoragePage inherits SettingsPageLayout {
 
   SettingsSection {
     width: root.page-width;
-    title: @tr("Folders");
+    title: @tr("Open folder");
     dark-theme: root.dark-theme;
-
-    SettingRow {
-      label: @tr("Open folder");
-      row-height: 36px;
-      dark-theme: root.dark-theme;
+    HorizontalLayout {
+      padding-left: 8px;
+      spacing: 8px;
+      alignment: start;
+      height: 34px;
 
       FolderActionButton {
         icon: @image-url("../../../resources/icons/data-folder.svg");

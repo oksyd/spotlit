@@ -1,5 +1,7 @@
 mod bing;
 pub(crate) mod bing_history;
+pub(crate) mod daily_bing;
+pub(crate) mod feeds;
 use std::sync::Mutex;
 use std::{
     path::{Path, PathBuf},
@@ -7,8 +9,11 @@ use std::{
 };
 
 use crate::core::{
-    AppPaths, BingQuality, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError,
+    AppPaths, DesktopSpotlightCreative, ImageQuality, Result, SpotlightMetadata, SpotlitError,
 };
+
+const MAX_IMAGE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_IMAGE_PIXELS: u64 = 60_000_000;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
@@ -133,17 +138,10 @@ pub trait LockScreenService: Send + Sync {
 
 pub trait PlatformServices: Send + Sync {
     fn current_desktop_wallpaper(&self) -> Result<Option<PathBuf>>;
-    #[cfg(target_os = "linux")]
-    fn localized_bing_captions(
-        &self,
-        _language: crate::core::CaptionLanguage,
-    ) -> Result<std::collections::BTreeMap<String, String>> {
-        Ok(Default::default())
-    }
 
     fn desktop_spotlight_creatives(
         &self,
-        quality: BingQuality,
+        quality: ImageQuality,
     ) -> Result<Vec<DesktopSpotlightCreative>>;
     fn current_desktop_spotlight_metadata(&self) -> Result<Option<SpotlightMetadata>>;
     fn open_path(&self, path: &Path) -> Result<()>;
@@ -238,10 +236,7 @@ pub fn platform_services(paths: &AppPaths) -> Arc<dyn PlatformServices> {
 
     #[cfg(target_os = "linux")]
     {
-        Arc::new(LinuxServices::new(
-            linux::bing_wallpaper_dir(paths),
-            paths.data_dir.join("gnome-extension"),
-        ))
+        Arc::new(LinuxServices::new(paths.data_dir.join("gnome-extension")))
     }
 }
 
@@ -343,7 +338,7 @@ impl PlatformServices for WindowsServices {
 
     fn desktop_spotlight_creatives(
         &self,
-        _quality: BingQuality,
+        _quality: ImageQuality,
     ) -> Result<Vec<DesktopSpotlightCreative>> {
         windows::desktop_spotlight_creatives()
     }
@@ -394,16 +389,14 @@ impl PlatformServices for WindowsServices {
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
 pub struct LinuxServices {
-    bing_dir: PathBuf,
     extension_work_dir: PathBuf,
     startup: Arc<Mutex<Option<LinuxStartupRegistration>>>,
 }
 
 #[cfg(target_os = "linux")]
 impl LinuxServices {
-    pub fn new(bing_dir: PathBuf, extension_work_dir: PathBuf) -> Self {
+    pub fn new(extension_work_dir: PathBuf) -> Self {
         Self {
-            bing_dir,
             extension_work_dir,
             startup: Arc::new(Mutex::new(None)),
         }
@@ -432,16 +425,9 @@ impl PlatformServices for LinuxServices {
 
     fn desktop_spotlight_creatives(
         &self,
-        quality: BingQuality,
+        _quality: ImageQuality,
     ) -> Result<Vec<DesktopSpotlightCreative>> {
-        linux::refresh_bing_wallpapers(&self.bing_dir, quality)
-    }
-
-    fn localized_bing_captions(
-        &self,
-        language: crate::core::CaptionLanguage,
-    ) -> Result<std::collections::BTreeMap<String, String>> {
-        linux::localized_captions(&self.bing_dir, language)
+        Ok(Vec::new())
     }
 
     fn current_desktop_spotlight_metadata(&self) -> Result<Option<SpotlightMetadata>> {

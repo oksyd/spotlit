@@ -7,8 +7,8 @@ use image::ImageReader;
 
 use crate::core::{Result, SpotlitError};
 
-const THUMBNAIL_MAX_WIDTH: u32 = 960;
-const THUMBNAIL_MAX_HEIGHT: u32 = 540;
+pub(crate) const THUMBNAIL_MAX_WIDTH: u32 = 960;
+pub(crate) const THUMBNAIL_MAX_HEIGHT: u32 = 540;
 
 pub fn ensure_thumbnail(image_path: &Path, thumbnail_dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(thumbnail_dir).map_err(|source| SpotlitError::io(thumbnail_dir, source))?;

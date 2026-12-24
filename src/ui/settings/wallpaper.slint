@@ -53,12 +53,18 @@ export component WallpaperPage inherits SettingsPageLayout {
   in property <LockScreenState> lock-screen-state;
   in property <bool> can-apply;
   in property <bool> gnome-integration-update-available: false;
-  in property <bool> daily-bing-available: false;
+  in property <[string]> daily-options;
+  in property <int> daily-index;
+  in property <bool> rotation-available;
+  private property <bool> daily-paused: root.change-mode == WallpaperPolicy.daily && (root.daily-index < 0 || root.daily-options.length == 0);
+  private property <bool> rotation-paused: root.change-mode == WallpaperPolicy.library && !root.rotation-available;
+  callback daily-provider-selected(int);
+  callback choose-sources();
   in property <BlurPolicy> lock-screen-blur: BlurPolicy.system;
   in property <DisplayPolicy> lock-screen-display: DisplayPolicy.system;
   in property <bool> lock-screen-wallpaper-info-enabled: false;
   in property <string> caption-language: "original";
-  in property <WallpaperPolicy> wallpaper-source: WallpaperPolicy.desktop;
+  in property <WallpaperPolicy> change-mode: WallpaperPolicy.desktop;
   in property <int> sync-interval: 30;
   callback auto-sync-changed(bool);
   callback gnome-integration-install-requested();
@@ -67,7 +73,7 @@ export component WallpaperPage inherits SettingsPageLayout {
   callback lock-screen-display-selected(string);
   callback lock-screen-wallpaper-info-changed(bool);
   callback caption-language-selected(string);
-  callback wallpaper-source-selected(string);
+  callback change-mode-selected(string);
   callback sync-interval-selected(int);
 
   if !root.can-apply: SettingsSection {
@@ -93,30 +99,54 @@ export component WallpaperPage inherits SettingsPageLayout {
 
   SettingsSection {
     width: root.page-width;
-    title: @tr("Source and rotation");
+    title: @tr("Automatic changes");
     dark-theme: root.dark-theme;
 
     SettingRow {
-      label: @tr("Wallpaper source");
+      label: @tr("Change mode");
       dark-theme: root.dark-theme;
 
       ChoiceField {
-        accessible-id: "wallpaper-source";
-        accessible-label: @tr("Wallpaper source");
+        accessible-id: "change-mode";
+        accessible-label: @tr("Change mode");
         enabled: root.controls-enabled;
-        model: root.daily-bing-available
-          ? [@tr("Daily Bing"), @tr("Follow desktop"), @tr("Library rotation"), @tr("Favorites rotation")]
-          : [@tr("Follow desktop"), @tr("Library rotation"), @tr("Favorites rotation")];
-        current-index: root.wallpaper-source == WallpaperPolicy.daily-bing ? 0
-          : (root.daily-bing-available ? 1 : 0) + (root.wallpaper-source == WallpaperPolicy.library ? 1 : root.wallpaper-source == WallpaperPolicy.favorites ? 2 : 0);
+        model: [@tr("Daily selection"), @tr("Follow desktop"), @tr("Library rotation"), @tr("Favorites rotation")];
+        current-index: root.change-mode == WallpaperPolicy.daily ? 0 : root.change-mode == WallpaperPolicy.desktop ? 1
+          : root.change-mode == WallpaperPolicy.library ? 2 : 3;
         selected => {
-          let index = self.current-index - (root.daily-bing-available ? 1 : 0);
-          root.wallpaper-source-selected(index < 0 ? "daily_bing" : index == 0 ? "current_desktop" : index == 1 ? "random_library" : "random_favorites");
+          let index = self.current-index;
+          root.change-mode-selected(index == 0 ? "daily" : index == 1 ? "current_desktop" : index == 2 ? "random_library" : "random_favorites");
         }
       }
     }
 
-    if root.wallpaper-source == WallpaperPolicy.library || root.wallpaper-source == WallpaperPolicy.favorites: SettingRow {
+    if (root.change-mode == WallpaperPolicy.daily && root.daily-options.length == 0) || root.rotation-paused: SettingRow {
+      label: root.rotation-paused ? @tr("Wallpaper sources") : @tr("No online sources");
+      dark-theme: root.dark-theme;
+      Button {
+        accessible-id: "choose-sources";
+        text: @tr("Sources & Downloads");
+        width: 194px;
+        enabled: root.controls-enabled;
+        dark-theme: root.dark-theme;
+        clicked => { root.choose-sources(); }
+      }
+    }
+
+    if root.change-mode == WallpaperPolicy.daily && root.daily-options.length > 0: SettingRow {
+      label: @tr("Daily source");
+      dark-theme: root.dark-theme;
+      ChoiceField {
+        accessible-id: "daily-provider";
+        accessible-label: @tr("Daily source");
+        enabled: root.controls-enabled;
+        model: root.daily-options;
+        current-index: root.daily-index;
+        selected => { root.daily-provider-selected(self.current-index); }
+      }
+    }
+
+    if (root.change-mode == WallpaperPolicy.library && root.rotation-available) || root.change-mode == WallpaperPolicy.favorites: SettingRow {
       label: @tr("Rotation interval");
       dark-theme: root.dark-theme;
 
@@ -135,8 +165,10 @@ export component WallpaperPage inherits SettingsPageLayout {
       accessible-id: "auto-wallpaper";
       checked: root.auto-sync-enabled;
       text: @tr("Automatically change lock screen wallpaper");
-      description: root.can-apply || root.auto-sync-enabled ? @tr("Enabling this changes the wallpaper immediately.") : @tr("Requires an active lock screen extension.");
-      enabled: root.controls-enabled && (root.can-apply || root.auto-sync-enabled);
+      description: root.daily-paused ? @tr("Paused: select an enabled daily source.")
+        : root.rotation-paused ? @tr("Paused: no sources selected for rotation.")
+        : root.can-apply || root.auto-sync-enabled ? @tr("Enabling this changes the wallpaper immediately.") : @tr("Requires an active lock screen extension.");
+      enabled: root.controls-enabled && ((root.can-apply && !root.daily-paused && !root.rotation-paused) || root.auto-sync-enabled);
       dark-theme: root.dark-theme;
       toggled(enabled) => {
         root.auto-sync-changed(enabled);

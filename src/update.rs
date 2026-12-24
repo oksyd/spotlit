@@ -10,10 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use reqx::{
-    blocking::{Client, ClientBuilder},
-    prelude::RedirectPolicy,
-};
+use reqx::{blocking::Client, prelude::RedirectPolicy};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,7 +31,6 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const UPDATE_STATE_FILE: &str = "state.json";
 const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS";
-const PROXY_ENV_KEYS: &[&str] = &["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 const DISTRIBUTION: Option<&str> = option_env!("SPOTLIT_DISTRIBUTION");
 #[cfg(windows)]
 const APPLY_UPDATE_FLAG: &str = "--apply-update";
@@ -824,7 +820,7 @@ fn build_github_client(download: bool, proxy: &UpdateProxy) -> Result<Client> {
         .redirect_policy(RedirectPolicy::limited(5))
         .max_response_body_bytes(RELEASE_METADATA_MAX_BYTES);
 
-    configure_proxy(builder, proxy)?
+    crate::http::configure_proxy(builder, proxy)?
         .build()
         .context("initialize GitHub client")
 }
@@ -840,37 +836,16 @@ pub(crate) fn parse_update_proxy(mode: &str, url: &str) -> Result<UpdateProxy> {
         mode,
         url: url.to_string(),
     };
-    if mode == UpdateProxyMode::Custom {
-        // Building validates the URI without making a network request.
-        build_github_client(false, &proxy).map_err(|_| anyhow!("Invalid HTTP proxy address"))?;
+    if mode == UpdateProxyMode::Custom || !url.is_empty() {
+        // Wallpaper sources may use the address even when updates are direct.
+        let validation = UpdateProxy {
+            mode: UpdateProxyMode::Custom,
+            url: proxy.url.clone(),
+        };
+        build_github_client(false, &validation)
+            .map_err(|_| anyhow!("Invalid HTTP proxy address"))?;
     }
     Ok(proxy)
-}
-
-fn proxy_url(
-    proxy: &UpdateProxy,
-    mut env_var: impl FnMut(&str) -> Option<String>,
-) -> Option<String> {
-    match proxy.mode {
-        UpdateProxyMode::Environment => PROXY_ENV_KEYS
-            .iter()
-            .filter_map(|name| env_var(name))
-            .map(|value| value.trim().to_string())
-            .find(|value| !value.is_empty()),
-        UpdateProxyMode::Direct => None,
-        UpdateProxyMode::Custom => Some(proxy.url.trim().to_string()),
-    }
-}
-
-fn configure_proxy(builder: ClientBuilder, proxy: &UpdateProxy) -> Result<ClientBuilder> {
-    let Some(proxy_url) = proxy_url(proxy, |name| env::var(name).ok()) else {
-        return Ok(builder);
-    };
-
-    let proxy_uri = proxy_url
-        .parse()
-        .map_err(|_| anyhow!("Invalid HTTP proxy address"))?;
-    Ok(builder.http_proxy(proxy_uri))
 }
 
 impl From<&ReleaseInfo> for GitHubRelease {
@@ -1095,7 +1070,7 @@ mod tests {
 
         let environment = UpdateProxy::default();
         assert_eq!(
-            super::proxy_url(&environment, |name| match name {
+            crate::http::proxy_url(&environment, |name| match name {
                 "HTTPS_PROXY" => Some("  ".to_string()),
                 "https_proxy" => Some(" http://localhost:7890 ".to_string()),
                 "HTTP_PROXY" => Some("http://localhost:8080".to_string()),
@@ -1103,14 +1078,15 @@ mod tests {
             }),
             Some("http://localhost:7890".to_string())
         );
-        assert_eq!(super::proxy_url(&environment, |_| None), None);
+        assert_eq!(crate::http::proxy_url(&environment, |_| None), None);
 
         for mode in [UpdateProxyMode::Direct, UpdateProxyMode::Custom] {
             let proxy = UpdateProxy {
                 mode,
                 url: " http://127.0.0.1:7890 ".to_string(),
             };
-            let actual = super::proxy_url(&proxy, |_| panic!("must ignore environment proxies"));
+            let actual =
+                crate::http::proxy_url(&proxy, |_| panic!("must ignore environment proxies"));
             assert_eq!(
                 actual,
                 (mode == UpdateProxyMode::Custom).then(|| proxy.url.trim().to_string())

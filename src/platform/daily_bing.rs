@@ -1,15 +1,14 @@
 use crate::core::{
-    AppPaths, BingQuality, DesktopSpotlightCreative, Result, SpotlightMetadata, SpotlitError,
+    AppPaths, DesktopSpotlightCreative, ImageQuality, Result, SpotlightMetadata, SpotlitError,
 };
+use crate::http::SourceHttp;
 use crate::platform::bing::{
-    BING_ARCHIVE_IMAGE_COUNT, BING_HOST, BingArchive, BingImage, DownloadQuality, client_for,
-    download_image, fetch_archive, fetch_latest_bing_archive, non_empty, validate_image,
+    BING_ARCHIVE_IMAGE_COUNT, BING_HOST, BingArchive, BingImage, DownloadQuality, download_image,
+    fetch_latest_bing_archive, non_empty, validate_image,
 };
-use reqx::blocking::Client;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::Duration,
 };
 const BING_METADATA_MAX_AGE: Duration = Duration::from_secs(60 * 60);
@@ -21,8 +20,9 @@ pub fn bing_wallpaper_dir(paths: &AppPaths) -> PathBuf {
 }
 
 pub fn refresh_bing_wallpapers(
+    http: &SourceHttp,
     cache_dir: &Path,
-    quality: BingQuality,
+    quality: ImageQuality,
 ) -> Result<Vec<DesktopSpotlightCreative>> {
     let quality = DownloadQuality::from(quality);
     fs::create_dir_all(cache_dir).map_err(|source| SpotlitError::io(cache_dir, source))?;
@@ -31,7 +31,7 @@ pub fn refresh_bing_wallpapers(
     for &market in BING_MARKETS {
         let metadata_path = market_metadata_path(cache_dir, market);
 
-        match fresh_cached_creatives(cache_dir, &metadata_path, market, quality) {
+        match fresh_cached_creatives(http, cache_dir, &metadata_path, market, quality) {
             Ok(Some(mut market_creatives)) => {
                 creatives.append(&mut market_creatives);
                 continue;
@@ -42,8 +42,8 @@ pub fn refresh_bing_wallpapers(
             }
         }
 
-        match fetch_latest_bing_archive(market).and_then(|archive| {
-            let creatives = cache_archive_images(cache_dir, &archive, market, quality)?;
+        match fetch_latest_bing_archive(http, market).and_then(|archive| {
+            let creatives = cache_archive_images(http, cache_dir, &archive, market, quality)?;
             write_archive_metadata(&metadata_path, &archive)?;
             Ok(creatives)
         }) {
@@ -68,6 +68,7 @@ fn market_metadata_path(cache_dir: &Path, market: &str) -> PathBuf {
 }
 
 fn fresh_cached_creatives(
+    http: &SourceHttp,
     cache_dir: &Path,
     metadata_path: &Path,
     market: &str,
@@ -96,7 +97,7 @@ fn fresh_cached_creatives(
         return Ok(None);
     }
 
-    cache_archive_images(cache_dir, &archive, market, quality).map(Some)
+    cache_archive_images(http, cache_dir, &archive, market, quality).map(Some)
 }
 
 fn cached_creatives(
@@ -127,6 +128,7 @@ fn read_cached_archive(metadata_path: &Path) -> Result<Option<BingArchive>> {
 }
 
 fn cache_archive_images(
+    http: &SourceHttp,
     cache_dir: &Path,
     archive: &BingArchive,
     market: &str,
@@ -140,7 +142,9 @@ fn cache_archive_images(
 
     let mut creatives = Vec::with_capacity(archive.images.len());
     for (index, image) in archive.images.iter().enumerate() {
-        match cache_archive_image(cache_dir, image, market, quality, download_image) {
+        match cache_archive_image(cache_dir, image, market, quality, |url, path, uhd| {
+            download_image(http, url, path, uhd)
+        }) {
             Ok(path) => creatives.push(creative_from_image(path, image, index == 0)),
             Err(error) => {
                 tracing::warn!(%error, market, image_index = index, "failed to cache Bing image");
@@ -241,10 +245,13 @@ fn uhd_url(image: &BingImage) -> Option<String> {
     Some(format!("/th?id=OHR.{id}_UHD.jpg"))
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn localized_captions(
+    http: &SourceHttp,
     cache_dir: &Path,
     language: crate::core::CaptionLanguage,
 ) -> Result<std::collections::BTreeMap<String, String>> {
+    use crate::platform::bing::{client_for, fetch_archive};
     let Some(market) = language.bing_market() else {
         return Ok(Default::default());
     };
@@ -259,9 +266,8 @@ pub(crate) fn localized_captions(
     let archive = match cached {
         Some(a) if fresh => a,
         stale => {
-            static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
-            match client_for("https://global.bing.com", &CLIENT)
-                .and_then(|client| fetch_archive(client, market, market))
+            match client_for(http, "https://global.bing.com")
+                .and_then(|client| fetch_archive(&client, market, market))
             {
                 Ok(archive) => {
                     fs::create_dir_all(cache_dir).map_err(|e| SpotlitError::io(cache_dir, e))?;
@@ -275,6 +281,7 @@ pub(crate) fn localized_captions(
     Ok(captions_for_market(&archive, market))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn captions_for_market(
     archive: &BingArchive,
     market: &str,
@@ -485,7 +492,6 @@ fn camel_slug_to_title(slug: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::bing::first_non_empty_value;
     use std::env;
 
     #[test]
@@ -501,14 +507,6 @@ mod tests {
         assert_eq!(
             market_metadata_path(cache_dir, "en-US"),
             cache_dir.join("latest-en-US.json")
-        );
-    }
-
-    #[test]
-    fn first_non_empty_value_trims_and_skips_empty_values() {
-        assert_eq!(
-            first_non_empty_value(["", "  ", " http://127.0.0.1:7890 "].map(str::to_string)),
-            Some("http://127.0.0.1:7890".to_string())
         );
     }
 
@@ -538,7 +536,9 @@ mod tests {
             fs::write(image_path(&cache_dir, image, "en-US"), b"cached")?;
         }
 
-        let creatives = cache_archive_images(&cache_dir, &archive, "en-US", DownloadQuality::Hd)?;
+        let http = SourceHttp::new(Default::default());
+        let creatives =
+            cache_archive_images(&http, &cache_dir, &archive, "en-US", DownloadQuality::Hd)?;
 
         assert_eq!(creatives.len(), 2);
         assert!(creatives[0].is_current);

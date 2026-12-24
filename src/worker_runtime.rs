@@ -9,6 +9,7 @@ use std::{
 
 use crate::{
     command::Command,
+    core::ProviderSetting,
     diagnostics::{self, Metric},
     worker::Worker,
     worker_event::{Snapshot, WorkerEvent},
@@ -33,7 +34,7 @@ pub struct WorkerHandle {
 
 enum WorkerHandleState {
     Pending(WorkerStarter),
-    Running(Sender<Command>),
+    Running(Arc<Sender<Command>>),
     Stopped,
 }
 
@@ -62,7 +63,7 @@ impl WorkerHandle {
         Err(WorkerStopped)
     }
 
-    fn commands(&self) -> Result<Sender<Command>, WorkerStopped> {
+    fn commands(&self) -> Result<Arc<Sender<Command>>, WorkerStopped> {
         let mut state = self.inner.lock().map_err(|_| WorkerStopped)?;
         match &*state {
             WorkerHandleState::Running(commands) => return Ok(commands.clone()),
@@ -111,8 +112,10 @@ fn snapshot_from_event(event: &WorkerEvent) -> Option<&Snapshot> {
     }
 }
 
-fn spawn_worker_thread(worker: Worker, events: WorkerEvents) -> io::Result<Sender<Command>> {
+fn spawn_worker_thread(worker: Worker, events: WorkerEvents) -> io::Result<Arc<Sender<Command>>> {
     let (commands, requests) = mpsc::channel::<Command>();
+    let commands = Arc::new(commands);
+    let refresh = Arc::downgrade(&commands);
     std::thread::Builder::new()
         .name("spotlit-worker".to_string())
         .stack_size(WORKER_THREAD_STACK_SIZE)
@@ -128,8 +131,34 @@ fn spawn_worker_thread(worker: Worker, events: WorkerEvents) -> io::Result<Sende
                 let command_preempted_thumbnail_warmup =
                     had_pending_thumbnail_warmup && !matches!(command, Command::WarmThumbnails);
                 let command_name = command.name();
+                let enabled_provider = match command {
+                    Command::SetProvider {
+                        provider,
+                        setting: ProviderSetting::Sync,
+                        enabled: true,
+                    }
+                    | Command::SetProvider {
+                        provider,
+                        setting: ProviderSetting::Proxy,
+                        ..
+                    } => Some(provider),
+                    _ => None,
+                };
+                let refresh_online = enabled_provider.is_some()
+                    || matches!(
+                        command,
+                        Command::Scan
+                            | Command::RefreshSources
+                            | Command::SetHistoryDays(_)
+                            | Command::SetImageQuality(_)
+                            | Command::SetNetworkProxy { .. }
+                            | Command::SetCaptionLanguage(_)
+                    );
                 let started_at = Instant::now();
                 let event = worker.handle(command);
+                if refresh_online && !matches!(event, WorkerEvent::Failed(_)) {
+                    worker.refresh_online(&refresh, enabled_provider);
+                }
                 let missing_thumbnails = snapshot_from_event(&event).is_some_and(|snapshot| {
                     snapshot
                         .wallpapers
@@ -268,13 +297,15 @@ mod tests {
     fn queued_user_command_preempts_due_thumbnail_warmup() {
         let (commands, requests) = mpsc::channel();
         commands
-            .send(Command::SyncCurrent)
+            .send(Command::SyncWallpaper {
+                id: "active".into(),
+            })
             .expect("user command is queued");
         let mut pending_thumbnail_warmup = Some(Instant::now());
 
         let command = next_worker_command(&requests, &mut pending_thumbnail_warmup);
 
-        assert!(matches!(command, Some(Command::SyncCurrent)));
+        assert!(matches!(command, Some(Command::SyncWallpaper { id }) if id == "active"));
         assert!(pending_thumbnail_warmup.is_some());
     }
 

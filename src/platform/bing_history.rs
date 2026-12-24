@@ -1,11 +1,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::OnceLock,
 };
 
+use crate::http::SourceHttp;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-use reqx::blocking::Client;
 use serde::Deserialize;
 
 use super::bing;
@@ -23,8 +22,10 @@ impl Entry {
         bing_identity(&self.base).expect("validated archive ID").0
     }
 
-    pub fn download(&self, path: &Path, quality: DownloadQuality) -> Result<()> {
-        self.download_with(quality, |url, uhd| bing::download_image(url, path, uhd))
+    pub fn download(&self, http: &SourceHttp, path: &Path, quality: DownloadQuality) -> Result<()> {
+        self.download_with(quality, |url, uhd| {
+            bing::download_image(http, url, path, uhd)
+        })
     }
 
     fn download_with(
@@ -102,17 +103,16 @@ impl MonthlyImage {
     }
 }
 
-fn monthly(year: i16, month: i8) -> Result<Vec<Entry>> {
-    static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
-    let images = bing::client_for("https://bing.npanuhin.me", &CLIENT)?
+fn monthly(http: &SourceHttp, year: i16, month: i8) -> Result<Vec<Entry>> {
+    let images = bing::client_for(http, "https://bing.npanuhin.me")?
         .get(format!("/US-en.{year:04}.{month:02}.min.json"))
         .send_json::<Vec<MonthlyImage>>()
         .map_err(|e| SpotlitError::platform(format!("read Bing monthly index: {e}")))?;
     Ok(images.into_iter().filter_map(MonthlyImage::entry).collect())
 }
 
-fn recent() -> Result<Vec<Entry>> {
-    Ok(bing::fetch_latest_bing_archive("en-US")?
+fn recent(http: &SourceHttp) -> Result<Vec<Entry>> {
+    Ok(bing::fetch_latest_bing_archive(http, "en-US")?
         .images
         .into_iter()
         .filter_map(|image| {
@@ -138,14 +138,14 @@ pub(crate) struct Inventory {
     pub unavailable: usize,
 }
 
-pub(crate) fn inventory(days: u16) -> Result<Inventory> {
+pub(crate) fn inventory(http: &SourceHttp, days: u16) -> Result<Inventory> {
     let timezone =
         TimeZone::get("America/Los_Angeles").map_err(|e| SpotlitError::platform(e.to_string()))?;
     collect(
         timezone.to_datetime(Timestamp::now()).date(),
         days,
-        monthly,
-        recent,
+        |year, month| monthly(http, year, month),
+        || recent(http),
     )
 }
 

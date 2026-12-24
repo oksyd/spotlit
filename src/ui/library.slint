@@ -1,9 +1,11 @@
+import { WallpaperShortcuts } from "wallpaper-menu.slint";
+import { I18n } from "i18n.slint";
 import { ScrollView } from "std-widgets.slint";
-import { LibraryViewport, WallpaperItem } from "models.slint";
-import { ActionFocus, BodyText, FocusRing, Heading } from "foundation.slint";
+import { LibraryAnchor, LibraryViewport, WallpaperItem } from "models.slint";
+import { ActionFocus, BodyText, FavoriteButton, FocusRing, Heading } from "foundation.slint";
 import { SpotlitTheme } from "theme.slint";
 
-export component FilterSegment inherits Rectangle {
+component FilterSegment inherits Rectangle {
   in property <string> text;
   in property <string> context: "";
   in property <bool> selected: false;
@@ -112,7 +114,7 @@ export component FilterTabs inherits Rectangle {
       selected: !root.favorites-only;
       enabled: root.enabled;
       dark-theme: root.dark-theme;
-      width: 72px;
+      width: (root.width - 8px) * 0.42;
       clicked => {
         if root.enabled {
           root.changed(false);
@@ -127,7 +129,7 @@ export component FilterTabs inherits Rectangle {
       selected: root.favorites-only;
       enabled: root.enabled;
       dark-theme: root.dark-theme;
-      width: 98px;
+      width: (root.width - 8px) * 0.58;
       clicked => {
         if root.enabled {
           root.changed(true);
@@ -137,189 +139,48 @@ export component FilterTabs inherits Rectangle {
   }
 }
 
-
-export component RowFavoriteAction inherits Rectangle {
-  in property <bool> favorite: false;
-  in property <bool> enabled: true;
-  in property <bool> busy: false;
-  in property <bool> clickable-while-busy: false;
-  in property <bool> dark-theme: false;
-  in property <length> icon-size: 15px;
-  out property <bool> focused: key-focus.has-focus;
-  callback toggled(bool);
-
-  private property <bool> action-enabled: root.enabled && (!root.busy || root.clickable-while-busy);
-
-  accessible-role: button;
-  accessible-enabled: root.action-enabled;
-  accessible-checkable: true;
-  accessible-checked: root.favorite;
-  accessible-label: root.favorite ? @tr("Remove Favorite") : @tr("Add Favorite");
-  accessible-description: root.busy ? @tr("Favorite update in progress") : @tr("Toggle favorite for this wallpaper");
-  accessible-action-default => {
-    if root.action-enabled {
-      root.toggled(!root.favorite);
-    }
-  }
-
-  width: 32px;
-  height: 32px;
-  border-radius: 5px;
-  background: root.busy
-    ? SpotlitTheme.favorite_bg(root.dark-theme)
-    : root.enabled && (touch.has-hover || key-focus.has-focus)
-      ? SpotlitTheme.surface_hover(root.dark-theme)
-    : SpotlitTheme.clear();
-
-  Image {
-    x: (root.width - root.icon-size) / 2;
-    y: (root.height - root.icon-size) / 2;
-    width: root.icon-size;
-    height: root.icon-size;
-    source: root.favorite ? @image-url("../../resources/icons/star-filled.svg") : @image-url("../../resources/icons/star.svg");
-    image-fit: contain;
-    accessible-role: none;
-    colorize: root.busy
-      ? SpotlitTheme.favorite_text(root.dark-theme)
-      : !root.enabled
-      ? (root.favorite ? SpotlitTheme.favorite_disabled_text(root.dark-theme) : SpotlitTheme.text_disabled(root.dark-theme))
-      : root.favorite
-        ? SpotlitTheme.favorite_text(root.dark-theme)
-      : SpotlitTheme.text_tertiary(root.dark-theme);
-  }
-
-  touch := TouchArea {
-    clicked => {
-      if root.action-enabled {
-        key-focus.focus();
-        root.toggled(!root.favorite);
-      }
-    }
-  }
-
-  key-focus := ActionFocus {
-    width: root.width;
-    height: root.height;
-    enabled: root.action-enabled;
-    activated => {
-      root.toggled(!root.favorite);
-    }
-  }
-
-  if key-focus.has-focus: FocusRing {
-    x: 1px;
-    y: 1px;
-    width: root.width - 2px;
-    height: root.height - 2px;
-    radius: 5px;
-    dark-theme: root.dark-theme;
-  }
-}
-
-export component ThumbnailArt inherits Rectangle {
-  in property <bool> active: false;
-  in property <bool> current: false;
-  in property <bool> favorite: false;
-  in property <bool> dark-theme: false;
-
-  border-radius: 5px;
-  clip: true;
-  background: SpotlitTheme.art_sky(root.dark-theme);
-  accessible-role: none;
-
-  Rectangle {
-    x: 0px;
-    y: 29px;
-    width: parent.width;
-    height: 23px;
-    background: SpotlitTheme.art_ground(root.dark-theme);
-  }
-
-  Rectangle {
-    x: 0px;
-    y: 38px;
-    width: parent.width;
-    height: 14px;
-    background: root.active
-      ? SpotlitTheme.art_subject_active(root.dark-theme)
-      : SpotlitTheme.art_shadow(root.dark-theme);
-  }
-
-  Rectangle {
-    x: 57px;
-    y: 10px;
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
-    background: root.favorite
-      ? SpotlitTheme.art_accent(root.dark-theme)
-      : SpotlitTheme.art_muted(root.dark-theme);
-  }
-
-  Rectangle {
-    x: 26px;
-    y: 24px;
-    width: 34px;
-    height: 28px;
-    border-radius: 4px;
-    background: root.current
-      ? SpotlitTheme.art_subject_active(root.dark-theme)
-      : SpotlitTheme.art_subject(root.dark-theme);
-  }
-
-  Rectangle {
-    x: 43px;
-    y: 29px;
-    width: 32px;
-    height: 23px;
-    border-radius: 4px;
-    background: SpotlitTheme.art_subject(root.dark-theme);
-  }
-}
-
-export component WallpaperRow inherits Rectangle {
+component WallpaperCell inherits FocusScope {
   in property <WallpaperItem> item;
   in property <bool> active: false;
   in property <bool> highlighted: false;
   in property <bool> daily: false;
   in property <bool> last-applied: false;
   in property <string> last-applied-time;
-  in property <bool> enabled: true;
   in property <bool> favorite-action-enabled: true;
   in property <string> favorite-pending-id: "";
   in property <string> removing-wallpaper-id: "";
   in property <bool> dark-theme: false;
-  in property <length> row-height: 72px;
+  in property <bool> grid;
   callback selected(WallpaperItem);
+  callback preview-requested();
+  callback menu-requested(WallpaperItem, Point);
   callback favorite-toggled(WallpaperItem, bool);
 
   private property <bool> row-removing: root.removing-wallpaper-id != "" && root.removing-wallpaper-id == root.item.id;
   private property <string> accessible-details: root.item.list-subtitle
+    + (root.item.provider != "" ? ". " + I18n.provider-name(root.item.provider) : "")
     + (root.item.favorite ? ". " + @tr("Favorite") : "")
     + (root.daily ? ". " + @tr("Daily") : "")
     + (root.last-applied ? ". " + @tr("Last applied to lock screen: {}", root.last-applied-time) : "")
     + (root.row-removing ? ". " + @tr("Removing") : "");
-  private property <length> row-padding: 8px;
+  private property <length> row-padding: root.grid ? 4px : 8px;
   private property <bool> compact: root.width < 300px;
-  private property <length> thumbnail-width: root.compact ? 64px : 88px;
-  private property <length> thumbnail-height: root.compact ? 40px : 52px;
-  private property <bool> show-status: root.daily || root.last-applied;
+  private property <length> thumbnail-width: root.grid ? root.width - 2 * root.row-padding : root.compact ? 64px : 88px;
+  private property <length> thumbnail-height: root.grid ? root.height - 2 * root.row-padding : root.compact ? 40px : 52px;
+  private property <bool> show-status: root.daily || root.last-applied || root.item.provider != "";
   private property <length> content-height: root.show-status ? 56px : 42px;
   private property <length> content-gap: root.compact ? 8px : 12px;
   private property <length> action-lane-width: root.compact ? 32px : 36px;
   private property <length> removing-lane-width: 54px;
   private property <length> status-lane-width: root.row-removing ? root.removing-lane-width : root.action-lane-width;
-  private property <length> favorite-action-size: 32px;
-  private property <length> favorite-icon-size: 15px;
-  private property <length> active-indicator-width: 4px;
   private property <bool> row-selectable: root.enabled && !root.row-removing;
   private property <bool> row-hovered: root.row-selectable && touch.has-hover;
   private property <bool> row-pressed: root.row-selectable && touch.pressed;
   private property <bool> favorite-busy: root.favorite-pending-id != "" && root.favorite-pending-id == root.item.id;
-  private property <bool> show-favorite-action: !root.row-removing && (root.item.favorite || root.favorite-busy || (root.enabled && root.favorite-action-enabled && (root.active || touch.has-hover || favorite-action.focused || key-focus.has-focus)));
+  private property <bool> show-favorite-action: !root.row-removing && (root.item.favorite || root.favorite-busy || (root.enabled && root.favorite-action-enabled && (root.active || touch.has-hover || favorite-action.engaged || key-focus.has-focus)));
 
   Tooltip {
-    text: @markdown("**\{root.item.title}**\n\n\{root.item.list-subtitle}\n\n\{root.item.caption}\n\n\{root.item.credit}");
+    text: @markdown("**\{root.item.title}**\n\n\{root.accessible-details}\n\n\{root.item.caption}\n\n\{root.item.credit}");
   }
 
   accessible-role: list-item;
@@ -335,23 +196,29 @@ export component WallpaperRow inherits Rectangle {
     }
   }
 
-  height: root.row-height;
-  border-radius: 7px;
-  border-width: 1px;
-  border-color: root.row-pressed
-    ? SpotlitTheme.border_strong(root.dark-theme)
-    : root.row-removing
-      ? SpotlitTheme.danger_border(root.dark-theme)
-    : root.active
-      ? SpotlitTheme.border_strong(root.dark-theme)
-    : (root.row-hovered ? SpotlitTheme.border_muted(root.dark-theme) : SpotlitTheme.surface(root.dark-theme));
-  background: root.row-pressed
-    ? SpotlitTheme.surface_pressed(root.dark-theme)
-    : root.row-removing
-      ? SpotlitTheme.danger_bg(root.dark-theme)
-    : root.active
-      ? SpotlitTheme.surface_hover(root.dark-theme)
-    : (root.row-hovered ? SpotlitTheme.surface_hover(root.dark-theme) : SpotlitTheme.surface(root.dark-theme));
+  focus-on-click: false;
+  focus-on-tab-navigation: false;
+  key-pressed(event) => {
+    if !root.row-selectable || !WallpaperShortcuts.menu-key(event) { return reject; }
+    root.menu-requested(root.item, {
+      x: root.absolute-position.x + root.width / 2,
+      y: root.absolute-position.y + root.height / 2,
+    });
+    return accept;
+  }
+
+  Rectangle {
+    border-radius: 7px;
+    border-width: root.grid ? 2px : 1px;
+    border-color: root.row-removing ? SpotlitTheme.danger_border(root.dark-theme)
+      : root.grid && root.active ? SpotlitTheme.surface_selected(root.dark-theme)
+      : root.active || root.row-pressed ? SpotlitTheme.border_strong(root.dark-theme)
+      : root.row-hovered ? SpotlitTheme.border_muted(root.dark-theme) : SpotlitTheme.clear();
+    background: root.row-removing ? SpotlitTheme.danger_bg(root.dark-theme)
+      : root.row-pressed ? SpotlitTheme.surface_pressed(root.dark-theme)
+      : !root.grid && (root.active || root.row-hovered) ? SpotlitTheme.surface_hover(root.dark-theme)
+      : SpotlitTheme.surface(root.dark-theme);
+  }
 
   Rectangle {
     x: root.row-padding;
@@ -359,21 +226,18 @@ export component WallpaperRow inherits Rectangle {
     width: root.thumbnail-width;
     height: root.thumbnail-height;
     border-radius: 5px;
-    background: SpotlitTheme.clear();
+    background: SpotlitTheme.surface_sunken(root.dark-theme);
     clip: true;
 
-    ThumbnailArt {
-      visible: !root.item.thumbnail-ready;
-      width: parent.width;
-      height: parent.height;
-      active: root.active;
-      current: root.daily;
-      favorite: root.item.favorite;
-      dark-theme: root.dark-theme;
+    if !root.item.thumbnail-ready: Image {
+      source: @image-url("../../resources/icons/image.svg");
+      width: root.grid ? 24px : 18px;
+      height: self.width;
+      colorize: SpotlitTheme.border_strong(root.dark-theme);
+      accessible-role: none;
     }
 
-    Image {
-      visible: root.item.thumbnail-ready;
+    if root.item.thumbnail-ready: Image {
       width: parent.width;
       height: parent.height;
       source: root.item.thumbnail;
@@ -382,7 +246,7 @@ export component WallpaperRow inherits Rectangle {
     }
   }
 
-  VerticalLayout {
+  if !root.grid: VerticalLayout {
     x: root.row-padding + root.thumbnail-width + root.content-gap;
     y: (root.height - root.content-height) / 2;
     width: root.width - root.row-padding * 2 - root.thumbnail-width - root.content-gap - root.status-lane-width;
@@ -405,6 +269,13 @@ export component WallpaperRow inherits Rectangle {
       height: 16px;
       spacing: 5px;
       alignment: start;
+      if root.item.provider != "": BodyText {
+        text: I18n.short-provider-name(root.item.provider) + (root.daily ? " ·" : "");
+        dark-theme: root.dark-theme;
+        font-size: 11px;
+        color: SpotlitTheme.text_tertiary(root.dark-theme);
+        horizontal-stretch: 0;
+      }
       if root.daily: Text {
         text: @tr("Daily");
         color: SpotlitTheme.text_feedback(root.dark-theme);
@@ -413,13 +284,14 @@ export component WallpaperRow inherits Rectangle {
         vertical-alignment: center;
       }
       if root.last-applied: Image {
+        Tooltip { text: @markdown("\{@tr("Last applied to lock screen: {}", root.last-applied-time)}"); }
         source: @image-url("../../resources/icons/lock.svg");
         width: 13px;
         height: 16px;
         image-fit: contain;
         colorize: SpotlitTheme.text_secondary(root.dark-theme);
       }
-      if root.last-applied: BodyText {
+      if root.last-applied && (!root.daily || root.width >= 380px): BodyText {
         text: @tr("Last applied");
         dark-theme: root.dark-theme;
         font-size: 11px;
@@ -427,23 +299,40 @@ export component WallpaperRow inherits Rectangle {
     }
   }
 
-  Rectangle {
-    visible: root.active;
+  if !root.grid && root.active: Rectangle {
     x: 0px;
     y: root.row-padding;
-    width: root.active-indicator-width;
+    width: 4px;
     height: root.height - root.row-padding * 2;
-    border-radius: root.active-indicator-width / 2;
+    border-radius: 2px;
     background: SpotlitTheme.surface_selected(root.dark-theme);
   }
 
+  if root.grid && root.last-applied: Rectangle {
+    x: 8px;
+    y: 8px;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: SpotlitTheme.preview_overlay(root.dark-theme);
+    Image {
+      source: @image-url("../../resources/icons/lock.svg");
+      width: 14px;
+      height: 14px;
+      colorize: SpotlitTheme.text_secondary(root.dark-theme);
+    }
+  }
+
   touch := TouchArea {
-    clicked => {
-      if root.row-selectable {
-        key-focus.focus();
-        root.selected(root.item);
+    enabled: root.row-selectable;
+    mouse-cursor: pointer;
+    pointer-event(event) => {
+      if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+        root.menu-requested(root.item, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
       }
     }
+    clicked => { root.selected(root.item); }
+    double-clicked => { if root.active { root.preview-requested(); } }
   }
 
   key-focus := ActionFocus {
@@ -456,6 +345,7 @@ export component WallpaperRow inherits Rectangle {
   }
 
   if root.row-selectable && (key-focus.has-focus || root.highlighted): FocusRing {
+    accessible-id: "wallpaper-focus-" + root.item.id;
     x: 1px;
     y: 1px;
     width: root.width - 2px;
@@ -464,10 +354,14 @@ export component WallpaperRow inherits Rectangle {
     dark-theme: root.dark-theme;
   }
 
+  if root.grid && root.row-removing: Rectangle {
+    background: SpotlitTheme.preview_overlay(root.dark-theme);
+    border-radius: 7px;
+  }
   if root.row-removing: Text {
-    x: root.width - root.row-padding - root.status-lane-width;
+    x: root.grid ? 0px : root.width - root.row-padding - root.status-lane-width;
     y: (root.height - 18px) / 2;
-    width: root.status-lane-width;
+    width: root.grid ? root.width : root.status-lane-width;
     height: 18px;
     text: @tr("Removing");
     color: SpotlitTheme.danger_text(root.dark-theme);
@@ -479,26 +373,25 @@ export component WallpaperRow inherits Rectangle {
     accessible-role: none;
   }
 
-  favorite-action := RowFavoriteAction {
+  favorite-action := FavoriteButton {
+    accessible-id: "favorite-" + root.item.id;
     visible: root.show-favorite-action;
-    x: root.width - root.row-padding - root.status-lane-width + (root.status-lane-width - root.favorite-action-size) / 2;
-    y: (root.height - root.favorite-action-size) / 2;
-    width: root.favorite-action-size;
-    height: root.favorite-action-size;
-    favorite: root.item.favorite;
+    x: root.grid ? root.width - self.width - 8px : root.width - root.row-padding - (root.status-lane-width + self.width) / 2;
+    y: root.grid ? 8px : (root.height - self.height) / 2;
+    width: root.grid ? 26px : 32px;
+    height: self.width;
+    quiet: !root.grid;
+    checked: root.item.favorite;
     enabled: root.enabled && root.favorite-action-enabled && !root.row-removing;
     busy: root.favorite-busy;
     dark-theme: root.dark-theme;
-    icon-size: root.favorite-icon-size;
-    toggled(favorite) => {
-      root.favorite-toggled(root.item, favorite);
-    }
+    toggled(favorite) => { root.favorite-toggled(root.item, favorite); }
   }
 }
 
-export component WallpaperList inherits ScrollView {
+export component WallpaperBrowser inherits ScrollView {
   in property <[WallpaperItem]> items;
-  in property <int> columns: 1;
+  in property <bool> grid;
   in property <int> highlighted-index: -1;
   in property <string> selected-id: "";
   in property <string> daily-id;
@@ -509,9 +402,11 @@ export component WallpaperList inherits ScrollView {
   in property <string> favorite-pending-id: "";
   in property <string> removing-wallpaper-id: "";
   in property <bool> dark-theme: false;
-  in property <length> row-height: 72px;
-  in property <length> row-gutter: 12px;
-  private property <length> column-gap: 8px;
+  out property <int> columns: max(1, floor(root.width / (root.grid ? 136px : 340px)));
+  out property <int> page-step: root.columns * max(1, floor((root.visible-height - root.content-y) / root.row-height) - ceil(-root.content-y / root.row-height));
+  private property <length> column-gap: root.grid ? 0px : 8px;
+  private property <length> cell-width: max(0px, root.visible-width - 12px - (root.columns - 1) * root.column-gap) / root.columns;
+  private property <length> row-height: root.grid ? 8px + max(0px, root.cell-width - 8px) * 9 / 16 : 72px;
   private property <int> row-count: ceil(root.items.length / root.columns);
   content-height: root.row-count * root.row-height;
   content-width: root.visible-width;
@@ -519,42 +414,80 @@ export component WallpaperList inherits ScrollView {
   private property <int> first-row: max(0, floor(-root.content-y / root.row-height));
   private property <LibraryViewport> visible-rows: {
     first: root.first-row * root.columns,
-    count: (ceil(root.visible-height / root.row-height) + 1) * root.columns,
+    count: (ceil((root.visible-height - root.content-y) / root.row-height) - root.first-row) * root.columns,
   };
   private property <int> previous-columns: 1;
-  private property <int> previous-first;
+  private property <length> previous-height;
+  private property <LibraryViewport> previous-viewport;
+  callback index-of(string) -> int;
+
+  public function anchor() -> LibraryAnchor {
+    // Stay pinned to the top for new arrivals, otherwise track the first visible photo.
+    let first = root.visible-rows.first;
+    let scrolled = root.content-y < 0px && first < root.items.length;
+    return {
+      id: scrolled ? root.items[first].id : "",
+      index: scrolled ? first : 0,
+      inset: scrolled ? -root.content-y / root.row-height - root.first-row : 0,
+      candidate: root.highlighted-index >= 0 ? root.items[root.highlighted-index].id : "",
+    };
+  }
+  public function restore(anchor: LibraryAnchor) {
+    let moved = anchor.id != "" && (anchor.index >= root.items.length || root.items[anchor.index].id != anchor.id);
+    let index = moved ? root.index-of(anchor.id) : anchor.index;
+    root.scroll-to(index < 0 ? anchor.index : index, anchor.inset);
+  }
+  function scroll-to(index: int, inset: float) {
+    let top = (floor(index / root.columns) + inset) * root.row-height;
+    root.content-y = -clamp(top, 0px, max(0px, root.content-height - root.visible-height));
+  }
   public function reveal(index: int) {
+    if index < 0 || index >= root.items.length { return; }
     let top = floor(index / root.columns) * root.row-height;
     root.content-y = -clamp(-root.content-y, max(0px, top + root.row-height - root.visible-height), top);
   }
   callback viewport-reported(LibraryViewport);
   init => { root.report-viewport(); }
   changed columns => { root.report-viewport(); }
+  changed row-height => { root.report-viewport(); }
   changed visible-rows => { root.report-viewport(); }
   function report-viewport() {
-    if root.previous-columns != root.columns {
+    if root.previous-columns != root.columns || root.previous-height != root.row-height {
       // ScrollView may already have clamped content-y for the new row count.
+      let first = root.previous-viewport.first;
+      let columns-changed = root.previous-columns != root.columns;
       root.previous-columns = root.columns;
-      let top = floor(root.previous-first / root.columns) * root.row-height;
-      root.content-y = -min(top, max(0px, root.content-height - root.visible-height));
-      if root.highlighted-index >= 0 { root.reveal(root.highlighted-index); }
+      root.previous-height = root.row-height;
+      root.scroll-to(first, 0);
+      // Keep a visible selection in view without pulling users back to a photo they scrolled past.
+      if root.highlighted-index >= 0 {
+        root.reveal(root.highlighted-index);
+      } else if columns-changed {
+        let selected = root.index-of(root.selected-id);
+        if selected >= first && selected < first + root.previous-viewport.count {
+          root.reveal(selected);
+        }
+      }
     }
-    root.previous-first = root.visible-rows.first;
+    root.previous-viewport = root.visible-rows;
     root.viewport-reported(root.visible-rows);
   }
   callback selected(WallpaperItem);
+  callback preview-requested();
+  callback menu-requested(WallpaperItem, Point);
   callback favorite-toggled(string, bool);
 
   accessible-role: AccessibleRole.list;
   accessible-enabled: root.enabled;
   accessible-label: root.assistive-label;
 
-  for slot in max(0, min(root.visible-rows.count, root.items.length - root.visible-rows.first)): WallpaperRow {
+  for slot in max(0, min(root.visible-rows.count, root.items.length - root.visible-rows.first)): WallpaperCell {
     private property <int> item-index: root.visible-rows.first + slot;
     x: mod(slot, root.columns) * (self.width + root.column-gap);
     y: floor(self.item-index / root.columns) * root.row-height;
-    width: (root.visible-width - root.row-gutter - (root.columns - 1) * root.column-gap) / root.columns;
-    row-height: root.row-height;
+    width: root.cell-width;
+    height: root.row-height;
+    grid: root.grid;
     item: root.items[self.item-index];
     highlighted: self.item-index == root.highlighted-index;
     active: root.selected-id == self.item.id;
@@ -567,6 +500,8 @@ export component WallpaperList inherits ScrollView {
     removing-wallpaper-id: root.removing-wallpaper-id;
     dark-theme: root.dark-theme;
     selected(item) => { root.selected(item); }
+    preview-requested => { root.preview-requested(); }
+    menu-requested(item, point) => { root.menu-requested(item, point); }
     favorite-toggled(item, favorite) => { root.favorite-toggled(item.id, favorite); }
   }
 }

@@ -22,11 +22,17 @@ msgstr "无法清理历史壁纸"
 msgid "Press Escape to cancel history cleanup."
 msgstr "按 Esc 取消清理历史壁纸。"
 
+msgid "Sources & Downloads"
+msgstr "来源与下载"
+
+msgid "All sources"
+msgstr "全部来源"
+
 msgid "Library & Storage"
 msgstr "图库与存储"
 
-msgid "Software Updates"
-msgstr "软件更新"
+msgid "Updates & Network"
+msgstr "更新与网络"
 
 msgid "Startup and background"
 msgstr "启动与后台"
@@ -43,7 +49,7 @@ msgstr "打开目录"
 msgid "Cleanup"
 msgstr "历史清理"
 
-msgid "Wallpaper source"
+msgid "Wallpaper sources"
 msgstr "壁纸来源"
 
 msgid "Automatically change lock screen wallpaper"
@@ -55,8 +61,8 @@ msgstr "开启后立即更换一次锁屏壁纸。"
 msgid "DOWNLOADS"
 msgstr "下载"
 
-msgid "Bing download quality"
-msgstr "必应下载画质"
+msgid "Change mode"
+msgstr "更换方式"
 
 msgid "Keep screen on while locked"
 msgstr "锁屏保持亮屏"
@@ -91,8 +97,11 @@ msgstr "必应画质"
 msgid "Match display"
 msgstr "匹配显示器"
 
-msgid "Daily Bing"
-msgstr "每日必应"
+msgid "UHD 4K or higher"
+msgstr "UHD 4K 及以上"
+
+msgid "Daily selection"
+msgstr "每日精选"
 
 msgid "Follow desktop"
 msgstr "跟随桌面"
@@ -235,11 +244,11 @@ msgstr "导入请求失败"
 msgid "Library"
 msgstr "图库"
 
-msgid "Library refreshed"
-msgstr "图库已刷新"
+msgid "Local library refreshed"
+msgstr "本地图库已刷新"
 
-msgid "Library up to date"
-msgstr "图库已是最新"
+msgid "Local library unchanged"
+msgstr "本地图库无变更"
 
 msgid "Language setting saved"
 msgstr "语言设置已保存"
@@ -273,9 +282,6 @@ msgstr "打开发布页面请求失败"
 
 msgid "Open web page request failed"
 msgstr "打开网页请求失败"
-
-msgid "Opened current image"
-msgstr "已打开当前图片"
 
 msgid "Opened data folder"
 msgstr "已打开数据文件夹"
@@ -471,14 +477,32 @@ msgstr "Spotlit"
 msgid "Not checked"
 msgstr "尚未检查"
 
+msgid "Previous wallpaper"
+msgstr "上一张壁纸"
+
+msgid "Next wallpaper"
+msgstr "下一张壁纸"
+
+msgid "Zoom in"
+msgstr "放大"
+
+msgid "Zoom out"
+msgstr "缩小"
+
+msgid "Fit to window"
+msgstr "适应窗口"
+
+msgid "Enlarge preview"
+msgstr "放大预览"
+
 msgid "Loading preview"
 msgstr "正在加载预览"
 
 msgid "Could not load preview."
 msgstr "无法加载预览。"
 
-msgid "Only the thumbnail is available."
-msgstr "预览加载失败，当前仅显示缩略图。"
+msgid "Higher resolution unavailable."
+msgstr "暂时无法加载更清晰的图片。"
 
 msgid "Retry"
 msgstr "重试"
@@ -525,23 +549,14 @@ msgstr "壁纸详情"
 msgid "FILE"
 msgstr "文件"
 
-msgid "Open Wallpaper Info"
-msgstr "打开壁纸信息"
+msgid "Open Source Page"
+msgstr "打开来源网页"
 
-msgid "Web"
-msgstr "网页"
-
-msgid "Reveal Wallpaper File"
-msgstr "定位壁纸文件"
-
-msgid "Reveal"
-msgstr "定位"
+msgid "Show in Folder"
+msgstr "在文件夹中显示"
 
 msgid "Export Wallpaper"
 msgstr "导出壁纸"
-
-msgid "Export"
-msgstr "导出"
 
 msgid "Removing"
 msgstr "正在移除"
@@ -552,8 +567,8 @@ msgstr "移除"
 msgid "Removing Wallpaper"
 msgstr "正在移除壁纸"
 
-msgid "Remove Wallpaper"
-msgstr "移除壁纸"
+msgid "Remove from Library…"
+msgstr "从图库移除…"
 
 msgid "Remove this wallpaper?"
 msgstr "移除这张壁纸？"
@@ -570,9 +585,6 @@ msgstr "显示当前壁纸"
 
 msgid "Hide Wallpaper Details"
 msgstr "隐藏壁纸详情"
-
-msgid "Hide"
-msgstr "隐藏"
 
 msgid "Details"
 msgstr "详情"
@@ -640,11 +652,11 @@ msgstr "已选设置页面"
 msgid "Available settings page"
 msgstr "可用设置页面"
 
-msgid "Remove Favorite"
+msgid "Remove from Favorites"
 msgstr "取消收藏"
 
-msgid "Add Favorite"
-msgstr "添加收藏"
+msgid "Add to Favorites"
+msgstr "添加到收藏"
 
 msgid "Favorite"
 msgstr "收藏"
@@ -664,8 +676,11 @@ msgstr "图库筛选"
 msgid "All"
 msgstr "全部"
 
-msgid "Toggle favorite for this wallpaper"
-msgstr "切换此壁纸的收藏状态"
+msgid "Switch to grid view"
+msgstr "切换到网格视图"
+
+msgid "Switch to list view"
+msgstr "切换到列表视图"
 
 msgid "Wallpaper Library"
 msgstr "壁纸图库"
@@ -811,8 +826,8 @@ msgstr "保存上限"
 msgid "Saved Wallpaper Limit"
 msgstr "壁纸保存上限"
 
-msgid "Folders"
-msgstr "文件夹"
+msgid "Daily source"
+msgstr "每日来源"
 
 msgid "Data Folder"
 msgstr "数据文件夹"
@@ -958,11 +973,14 @@ msgstr "HTTP 代理地址"
 msgid "Save"
 msgstr "保存"
 
-msgid "Save Update Proxy"
-msgstr "保存更新代理"
+msgid "Save Proxy"
+msgstr "保存代理设置"
 
-msgid "Update proxy saved"
-msgstr "更新代理已保存"
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Network proxy saved"
+msgstr "网络代理已保存"
 
 msgid "Invalid HTTP proxy address"
 msgstr "HTTP 代理地址无效"
@@ -982,8 +1000,8 @@ msgstr "回溯范围"
 msgid "{} days"
 msgstr "{} 天"
 
-msgid "US edition"
-msgstr "美国版"
+msgid "Bing (US)"
+msgstr "必应（美国版）"
 
 msgid "Download ({})"
 msgstr "下载（{} 张）"
@@ -996,6 +1014,9 @@ msgstr "正在停止"
 
 msgid "Checking archive"
 msgstr "正在检查归档"
+
+msgid "Stop checking"
+msgstr "停止查找"
 
 msgid "Stop download"
 msgstr "停止下载"
@@ -1021,8 +1042,8 @@ msgstr "已停止。已添加 {} 张，失败 {} 张。"
 msgid "Added: {}. Failed: {}."
 msgstr "已添加 {} 张，失败 {} 张。"
 
-msgid "Dates unavailable in the index: {}"
-msgstr "归档中缺少的天数：{}"
+msgid "Unavailable or unsuitable: {}"
+msgstr "不可用或不符合要求：{}"
 
 msgid "Skipped due to the library limit: {}"
 msgstr "因图库上限跳过：{} 张"
@@ -1037,6 +1058,12 @@ msgstr "搜索"
 
 msgid "Close search"
 msgstr "关闭搜索"
+
+msgid "No matches in the last {} days"
+msgstr "近 {} 天没有匹配的壁纸"
+
+msgid "Clear search"
+msgstr "清空搜索"
 
 msgid "No matching wallpapers"
 msgstr "没有匹配的壁纸"
@@ -1091,12 +1118,6 @@ msgstr "Spotlit 无法连接到 GNOME 扩展服务。请检查当前的 GNOME �
 msgid "A separate lock screen wallpaper requires the Spotlit GNOME extension."
 msgstr "单独设置锁屏壁纸需要启用 Spotlit 的 GNOME 扩展。"
 
-msgid "Details and more actions"
-msgstr "详情与更多操作"
-
-msgid "More"
-msgstr "更多"
-
 msgid "Library changed. Review cleanup again."
 msgstr "图库已更改，请重新确认清理。"
 
@@ -1133,6 +1154,12 @@ msgstr "版本与更新"
 msgid "Network proxy"
 msgstr "网络代理"
 
+msgid "Proxy for {}"
+msgstr "为 {} 设置代理"
+
+msgid "Save and enable"
+msgstr "保存并启用"
+
 msgid "Save proxy changes before closing settings?"
 msgstr "关闭设置前保存代理更改？"
 
@@ -1154,8 +1181,8 @@ msgstr "GNOME 扩展"
 msgid "Status"
 msgstr "状态"
 
-msgid "Source and rotation"
-msgstr "壁纸来源与轮换"
+msgid "Automatic changes"
+msgstr "自动更换"
 
 msgid "Lock screen appearance"
 msgstr "锁屏外观"
@@ -1169,11 +1196,47 @@ msgstr "常规"
 msgid "Wallpaper & Lock Screen"
 msgstr "壁纸与锁屏"
 
-msgid "Bing wallpapers"
-msgstr "必应壁纸"
+msgid "Downloads"
+msgstr "下载设置"
 
 msgid "Download quality"
 msgstr "下载画质"
 
-msgid "Archive"
-msgstr "历史补录"
+msgid "Sync locally"
+msgstr "同步到本机"
+
+msgid "Rotate"
+msgstr "参与轮换"
+
+msgid "Sync failed"
+msgstr "同步失败"
+
+msgid "Timed out"
+msgstr "连接超时"
+
+msgid "Syncing"
+msgstr "同步中"
+
+msgid "NASA Earth Observatory"
+msgstr "NASA 地球观测"
+
+msgid "NASA Astronomy Picture of the Day"
+msgstr "NASA 天文每日一图"
+
+msgid "Local images"
+msgstr "本地图片"
+
+msgid "No online sources"
+msgstr "未启用在线来源"
+
+msgid "Paused: select an enabled daily source."
+msgstr "已暂停，请选择已启用的每日来源。"
+
+msgid "Paused: no sources selected for rotation."
+msgstr "已暂停，尚未选择参与轮换的来源。"
+
+msgid "No daily wallpaper is available yet."
+msgstr "暂时没有可用的每日壁纸。"
+
+msgid "No matching wallpapers for rotation."
+msgstr "没有符合轮换条件的壁纸。"

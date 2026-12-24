@@ -31,17 +31,19 @@ export component SettingsModal inherits FocusScope {
   private property <length> page-right-gutter: 12px;
   private property <length> page-viewport-width: root.content-width - root.sidebar-width - root.sidebar-gap * 2 - root.sidebar-divider-width;
   out property <length> page-content-width: root.page-viewport-width - root.page-right-gutter;
-  private property <[SettingsPage]> pages: [SettingsPage.wallpaper, SettingsPage.storage, SettingsPage.app, SettingsPage.updates];
+  private property <[SettingsPage]> pages: [SettingsPage.wallpaper, SettingsPage.sources, SettingsPage.storage, SettingsPage.app, SettingsPage.updates];
 
   pure function page-title(page: SettingsPage) -> string {
+    if page == SettingsPage.sources { return @tr("Sources & Downloads"); }
     if page == SettingsPage.storage { return @tr("Library & Storage"); }
     if page == SettingsPage.app { return @tr("General"); }
-    if page == SettingsPage.updates { return @tr("Software Updates"); }
+    if page == SettingsPage.updates { return @tr("Updates & Network"); }
     return @tr("Wallpaper & Lock Screen");
   }
 
   private property <bool> modal-busy: root.settings-save-pending || root.clean-cache-pending;
   callback close-requested();
+  callback escape-requested();
   in-out property <HistoryLimitChange> history-change;
 
   public function clear-cache-confirmation() {
@@ -62,17 +64,13 @@ export component SettingsModal inherits FocusScope {
   }
 
   enabled: root.open;
-  changed open => { if root.open { settings-scroll.content-y = 0px; } }
+  public function scroll-to-top() { settings-scroll.content-y = 0px; }
+  changed open => { if root.open { root.scroll-to-top(); } }
   focus-on-click: false;
   focus-on-tab-navigation: false;
   capture-key-pressed(event) => {
     if event.text == Key.Escape {
-      if event.repeat { return accept; }
-      if root.pending-clean-cache || root.history-change.count > 0 {
-        root.clear-cache-confirmation();
-      } else if !root.modal-busy {
-        root.close-modal();
-      }
+      if !event.repeat { root.escape-requested(); }
       return accept;
     }
     return reject;
@@ -163,7 +161,8 @@ export component SettingsModal inherits FocusScope {
 
             for page in root.pages: SettingsNavButton {
               width: root.sidebar-width;
-              accessible-id: page == SettingsPage.storage ? "nav-storage" : page == SettingsPage.app ? "nav-app"
+              accessible-id: page == SettingsPage.sources ? "nav-sources"
+                : page == SettingsPage.storage ? "nav-storage" : page == SettingsPage.app ? "nav-app"
                 : page == SettingsPage.updates ? "nav-updates" : "nav-wallpaper";
               text: root.page-title(page);
               selected: root.active-settings-page == page;
@@ -195,7 +194,7 @@ export component SettingsModal inherits FocusScope {
                   text: root.feedback-text;
                   color: SpotlitTheme.text_secondary(root.dark-theme);
                   font-size: 12px;
-                  height: min(self.preferred-height, root.content-height - 200px);
+                  height: min(self.preferred-height, root.content-height - 220px);
                   wrap: word-wrap;
                   vertical-alignment: top;
                   overflow: elide;

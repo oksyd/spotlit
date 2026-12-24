@@ -1,16 +1,15 @@
-use crate::core::{BingQuality, Result, SpotlitError};
-use reqx::blocking::{Client, ClientBuilder};
+use super::{MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
+use crate::core::{ImageQuality, Result, SpotlitError, is_uhd_landscape};
+use crate::http::SourceHttp;
+use reqx::blocking::Client;
 use serde::{Deserialize, Serialize};
-use std::{env, fs, io::Write, path::Path, sync::OnceLock, time::Duration};
+use std::{fs, io::Write, path::Path, time::Duration};
 pub(super) const BING_HOST: &str = "https://www.bing.com";
 const BING_METADATA_MAX_BYTES: usize = 256 * 1024;
-const BING_IMAGE_MAX_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const BING_ARCHIVE_IMAGE_COUNT: usize = 7;
-const BING_PROXY_ENV_KEYS: &[&str] = &["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
-static BING_CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
 
-pub(super) fn download_image(url: &str, path: &Path, uhd: bool) -> Result<()> {
+pub(super) fn download_image(http: &SourceHttp, url: &str, path: &Path, uhd: bool) -> Result<()> {
     let tmp_path = path.with_extension("download");
     let cleanup = std::mem::DropGuard::new(&tmp_path, |tmp| {
         let _ = fs::remove_file(tmp);
@@ -19,9 +18,9 @@ pub(super) fn download_image(url: &str, path: &Path, uhd: bool) -> Result<()> {
     {
         let mut file =
             fs::File::create(&tmp_path).map_err(|source| SpotlitError::io(&tmp_path, source))?;
-        bing_client()?
+        client_for(http, BING_HOST)?
             .get(bing_request_path(url))
-            .download_to_writer_limited(&mut file, BING_IMAGE_MAX_BYTES)
+            .download_to_writer_limited(&mut file, MAX_IMAGE_BYTES)
             .map_err(|source| SpotlitError::platform(format!("download Bing image: {source}")))?;
         file.flush()
             .map_err(|source| SpotlitError::io(&tmp_path, source))?;
@@ -39,7 +38,12 @@ pub(super) fn validate_image(path: &Path, uhd: bool) -> Result<()> {
         .map_err(|source| SpotlitError::io(path, source))?
         .into_dimensions()
         .map_err(|source| SpotlitError::image(path, source))?;
-    if uhd && (width < 3840 || height < 2160) {
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(SpotlitError::platform(format!(
+            "Bing image too large: {width}x{height}"
+        )));
+    }
+    if uhd && !is_uhd_landscape(width, height) {
         return Err(SpotlitError::platform(format!(
             "Bing UHD returned {width}x{height}"
         )));
@@ -47,51 +51,15 @@ pub(super) fn validate_image(path: &Path, uhd: bool) -> Result<()> {
     Ok(())
 }
 
-fn bing_client() -> Result<&'static Client> {
-    client_for(BING_HOST, &BING_CLIENT)
-}
-
-pub(super) fn client_for(
-    host: &str,
-    cell: &'static OnceLock<std::result::Result<Client, String>>,
-) -> Result<&'static Client> {
-    cell.get_or_init(|| {
-        let builder = crate::http::client_builder(host)
+pub(super) fn client_for(http: &SourceHttp, host: &'static str) -> Result<Client> {
+    http.client(host, || {
+        Ok(crate::http::client_builder(host)
             .client_name("spotlit")
             .request_timeout(Duration::from_secs(20))
             .total_timeout(Some(Duration::from_secs(45)))
             .connect_timeout(Duration::from_secs(10))
-            .max_response_body_bytes(BING_METADATA_MAX_BYTES);
-
-        configure_bing_proxy(builder)?
-            .build()
-            .map_err(|source| source.to_string())
+            .max_response_body_bytes(BING_METADATA_MAX_BYTES))
     })
-    .as_ref()
-    .map_err(|error| SpotlitError::platform(format!("initialize Bing HTTP client: {error}")))
-}
-
-fn configure_bing_proxy(builder: ClientBuilder) -> std::result::Result<ClientBuilder, String> {
-    let Some(proxy_url) = bing_proxy_url_from_env() else {
-        return Ok(builder);
-    };
-
-    let proxy_uri = proxy_url
-        .parse()
-        .map_err(|source| format!("parse Bing proxy URI from environment: {source}"))?;
-    Ok(builder.http_proxy(proxy_uri))
-}
-
-fn bing_proxy_url_from_env() -> Option<String> {
-    first_non_empty_value(
-        BING_PROXY_ENV_KEYS
-            .iter()
-            .filter_map(|name| env::var(name).ok()),
-    )
-}
-
-pub(super) fn first_non_empty_value(values: impl IntoIterator<Item = String>) -> Option<String> {
-    values.into_iter().find_map(non_empty)
 }
 
 fn bing_request_path(value: &str) -> String {
@@ -109,8 +77,8 @@ pub(super) fn non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-pub(super) fn fetch_latest_bing_archive(market: &str) -> Result<BingArchive> {
-    fetch_archive(bing_client()?, market, ACCEPT_LANGUAGE)
+pub(super) fn fetch_latest_bing_archive(http: &SourceHttp, market: &str) -> Result<BingArchive> {
+    fetch_archive(&client_for(http, BING_HOST)?, market, ACCEPT_LANGUAGE)
 }
 
 pub(super) fn fetch_archive(client: &Client, market: &str, language: &str) -> Result<BingArchive> {
@@ -156,12 +124,12 @@ pub(crate) enum DownloadQuality {
     Uhd,
 }
 
-impl From<BingQuality> for DownloadQuality {
-    fn from(quality: BingQuality) -> Self {
+impl From<ImageQuality> for DownloadQuality {
+    fn from(quality: ImageQuality) -> Self {
         match quality {
-            BingQuality::Uhd => Self::Uhd,
-            BingQuality::Auto if display_needs_uhd().unwrap_or(true) => Self::PreferUhd,
-            BingQuality::Auto | BingQuality::FullHd => Self::Hd,
+            ImageQuality::Uhd => Self::Uhd,
+            ImageQuality::Auto if display_needs_uhd().unwrap_or(true) => Self::PreferUhd,
+            ImageQuality::Auto | ImageQuality::FullHd => Self::Hd,
         }
     }
 }
